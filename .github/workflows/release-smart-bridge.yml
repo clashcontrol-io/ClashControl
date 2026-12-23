@@ -13,6 +13,8 @@ on:
       - mcp-server.js
       - smart-bridge-server.js
       - bridge-update.js
+      - bridge-headless.js
+      - bridge-governance.js
       - bridge-version.json
   workflow_dispatch:
     inputs:
@@ -121,7 +123,8 @@ jobs:
             ## ClashControl Smart Bridge ${{ steps.ver.outputs.tag }}
 
             LLM bridge — connect Claude, ChatGPT, or any AI to control ClashControl
-            with natural language. 66 MCP tools available.
+            with natural language: every function of the app is a command it can find and run,
+            also without a window (--mcp --headless).
 
             ### Zero-click setup
             1. Open ClashControl → Addons → **Enable Smart Bridge**

@@ -20,7 +20,9 @@ test('the external-orchestrator adapter keeps the connective-spine join fields',
 
 test('detection feedback remains a Smart Bridge adapter available through MCP', () => {
   assert.match(addon, /handlers\.ingest_detection_feedback\s*=\s*function/);
-  assert.match(mcp, /name:\s*'ingest_detection_feedback'/);
+  // a command behind run_command; mcp-server.js passes any command name on
+  assert.match(addon, /name:\s*'ingest_detection_feedback'/);
+  assert.match(mcp, /callBridge\(toolName, toolArgs\)/);
   assert.match(protocol, /Loam is an \*\*external repository and runtime\*\*/);
 });
 

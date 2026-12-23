@@ -313,13 +313,9 @@ Some IFC files ship surveyor "project zero" / base-point reference markers as `I
 
 They carry no coordination value, so they're dropped from both the render list and the clash set at load time — same treatment the loader gives openings / spaces / grids (just matched by name, since the IFC type is a generic proxy).
 
-### 21.7 Tiered AI — basic assistant vs. your own LLM
+### 21.7 (removed) Tiered AI
 
-**Code reference:** in the NL-command routing logic.
-
-The built-in assistant (Groq) handles basic commands + light Q&A. Real clash-resolution / fix suggestions need a stronger model: route to the user's own LLM via the Connector when connected, otherwise nudge them to connect it in one click — warm-up toward the bring-your-own-LLM tier.
-
-Graduated autonomy: the envelope (`s.prefs.aiEnvelope`) decides what's allowed without escalation. `mode='nudge'` (default) routes clash-resolve to the user's own LLM if connected, else returns the connect message. `mode='suggest'` is the same path for now (own-LLM produces advice, never dispatches state).
+The built-in server assistant is gone; the user connects their own AI, see §21.71.
 
 ### 21.8 BVH LRU cache (bounded cross-run reuse)
 
@@ -969,3 +965,13 @@ Same name (capitals, separators and "(1)" do not count), else at least half of t
 **Code reference:** `_reader` in `_ifcWorkerMain`; test: `tests/browser/shard-load.mjs`.
 
 A shard worker opens the `File` with `OpenModelFromCallback` + `FileReaderSync` (64 MB blocks) instead of holding a full copy of it, and the transferred buffer of the main worker is dropped once parsed. With n workers that saves about n times the file size at the peak.
+
+### 21.71 ClashControl as an MCP server (2026-12-23)
+
+**Code reference:** `_COMMANDS` / `_TOOLS` / `window._ccTools` in `addons/smart-bridge.js`, `ClashControl.commands` / `.tools`, `AiConnect`, `_ccEnableAddon`, `bridge-headless.js`; tests: `tests/ai-tools.test.js`, `tests/browser/ai-first.mjs`. How to use: `docs/MCP_BUILD_GUIDE.md`.
+
+- **One registry, two entries.** 66 separate tools became commands behind `list_commands` + `run_command`; the command palette is in the same list. `mouse_in_view` / `press_key` send real events to the canvas, so selecting, measuring, orbiting and walking are the app's own code. `list_controls` / `use_control` reach every visible control. Old names still work on `/call/{name}`.
+- **Dialogs would freeze the page:** `_quiet` answers `alert` / `confirm` / `prompt` during a command ("no" unless `confirmed_by_user`) and hands the question to the AI.
+- **Dead commands fixed:** sort, render style, theme, grid / axes / markers, fly to clash, create and switch project sent actions the reducer did not know, and reported success. The test compares every dispatched action with the reducer.
+- **Headless:** `mcp-server.js --mcp --headless` starts bridge + invisible browser with `?connect=ai`. `open_model {path}`: the bridge offers that one file once at `/file/<random>`, to the paired page only.
+- **Ask AI:** the client no longer calls `/api/nl` (the endpoint stays for old clients). Without an AI the panel shows the connect card; the fixed offline commands still work from the palette. With a model behind the bridge (`/llm/health`) the panel is its chat.

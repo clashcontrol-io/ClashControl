@@ -36,7 +36,7 @@
       { "@type": "Question", "name": "How do I write an addon?",
         "acceptedAnswer": { "@type": "Answer", "text": "Create a JavaScript file under addons/ that's a plain IIFE. Call window._ccRegisterAddon() with an id, name, and description. Expose your functions on window._ccYourThing. The core loads all addons asynchronously and gates calls behind typeof checks so missing addons can't break the core." } },
       { "@type": "Question", "name": "Can AI assistants control ClashControl?",
-        "acceptedAnswer": { "@type": "Answer", "text": "Yes — that's exactly what the MCP server is for. Claude Desktop, ChatGPT (via OpenAPI Actions), or any function-calling LLM can drive 66 tools that read model data, run clash detection, manage issues, and control the viewport." } }
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes — that's exactly what the MCP server is for. Claude Desktop, ChatGPT (via OpenAPI Actions), or any function-calling LLM can find and run every function of the app: open models, run clash detection, measure, walk, manage issues and export. It also runs without a window." } }
     ]
   }
   </script>
@@ -206,16 +206,18 @@ curl http://127.0.0.1:19803/tools
 # Get the OpenAPI 3.0 spec (for ChatGPT custom actions, etc.)
 curl http://127.0.0.1:19803/openapi.json
 
-# Execute a tool
-curl -X POST http://127.0.0.1:19803/call/get_clashes \
-  -H 'Content-Type: application/json' \
-  -d '{"limit": 10, "status": "open"}'</code></pre>
+# Find a command, with its arguments
+curl -X POST http://127.0.0.1:19803/call/list_commands -d '{"query": "clashes"}'
+
+# Run a command
+curl -X POST http://127.0.0.1:19803/call/run_command \
+  -d '{"command": "get_clashes", "args": {"limit": 10, "status": "open"}}'</code></pre>
 
   <p>Security: bound to loopback only (not network-reachable). CSRF-protected via an exact Origin allow-list and a short-lived pairing token for browser callers (local tools such as <code>curl</code> send no <code>Origin</code> and need no token). <code>Host</code> header validated. Bodies capped at 1 MB. Details on the <a href="/security/">Security page</a>.</p>
 
   <h2>4. MCP server (for AI agents)</h2>
 
-  <p><a href="https://github.com/clashcontrol-io/ClashControl/blob/main/mcp-server.js">mcp-server.js</a> implements <a href="https://modelcontextprotocol.io">Model Context Protocol</a> over stdio. Claude Desktop, ChatGPT&rsquo;s Connectors, or any function-calling LLM can hook in and drive 66 tools across model data, clash detection, issue management, and viewport control.</p>
+  <p><a href="https://github.com/clashcontrol-io/ClashControl/blob/main/mcp-server.js">mcp-server.js</a> implements <a href="https://modelcontextprotocol.io">Model Context Protocol</a> over stdio. Claude Desktop, ChatGPT&rsquo;s Connectors, or any function-calling LLM can hook in. There is no tool per function: everything ClashControl can do is a command, found with <code>list_commands</code> and run with <code>run_command</code>. Any button on screen, the mouse and the keys are commands too, so an AI can also measure, orbit and walk. In the page itself the same two are <code>ClashControl.tools.call(name, args)</code>.</p>
 
   <pre><code>// claude_desktop_config.json
 {
@@ -228,6 +230,8 @@ curl -X POST http://127.0.0.1:19803/call/get_clashes \
 }</code></pre>
 
   <p>Or run <code>node mcp-server.js --install</code> to auto-configure Claude Desktop. The Smart Bridge binary bundles this for one-click install on Windows/macOS/Linux.</p>
+
+  <p><strong>Without a window:</strong> use <code>"args": ["…/mcp-server.js", "--mcp", "--headless"]</code>. The server then starts ClashControl in an invisible Chrome or Edge on your computer. The AI opens models by file path (<code>open_model</code>), exports land in the working folder (<code>CLASHCONTROL_EXPORT_DIR</code>), and <code>look</code> returns a picture of the 3D view.</p>
 
   <h2>What you can build</h2>
 
@@ -253,7 +257,7 @@ curl -X POST http://127.0.0.1:19803/call/get_clashes \
     <dt>How do I distribute my addon?</dt>
     <dd>Today: PR against the repo to land it in <code>addons/</code>, or self-host as a static JS file and load via your own <code>&lt;script&gt;</code> tag. A plugin gallery is in planning.</dd>
     <dt>What&rsquo;s the license?</dt>
-    <dd>MIT. Use commercially, modify, distribute. Attribution appreciated.</dd>
+    <dd>SSPL v1: use it, also commercially, change it and share it. If you offer it to others as a service, you publish your source too.</dd>
     <dt>Can AI agents really drive the viewer?</dt>
     <dd>Yes. The MCP server is in production; Claude Desktop users can already say &ldquo;run clash detection between structural and MEP, then resolve duplicates&rdquo; and watch it happen.</dd>
   </dl>

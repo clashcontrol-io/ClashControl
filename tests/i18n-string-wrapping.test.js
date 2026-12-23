@@ -30,10 +30,9 @@ test('assistant replies in processNLCommand/dispatchServerAction are wrapped in 
   assert.deepStrictEqual(bare.filter((t) => t !== 'all'), [], 'bare English replies left: ' + bare.join(' | '));
 });
 
-test('regexes, intents and suggestion chips are NOT translated (the NL parser is English)', () => {
+test('regexes and intents are NOT translated (the NL parser is English)', () => {
   const region = slice('function processNLCommand(raw, s, d) {', 'function ClashSetupCard(props) {');
   assert.ok(/\^\(\?:hi\|hello\|hey\|yo\|sup\)\$/.test(region), 'greeting regex must stay literal');
-  assert.ok(src.includes("suggestions = ['Load an IFC file', 'Start tour', 'What can you do?'];"), 'chips stay English');
 });
 
 test('toasts, alerts and prompts take translated text (no literal first argument)', () => {
@@ -124,7 +123,6 @@ test('measurement formatters: stored labels stay "."-decimal (machine), display 
 });
 
 test('AI requests carry the UI locale', () => {
-  assert.ok(src.includes("Object.assign({}, context, { locale: _loc })"), '/api/nl context.locale');
   assert.ok(/body: JSON\.stringify\(\{ context: \{ locale: /.test(src), '/api/title context.locale');
   assert.ok(src.includes('{locale: window._ccUiLocale()}'), '/api/triage context.locale');
 });

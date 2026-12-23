@@ -22,7 +22,7 @@
 - **Country packs** (`regulations/*.json`, `country-pack-core.js`): the core is IFC-neutral; the pack resolved from the models (address > CRS > site location) or picked in Settings carries thresholds, data standards, CRS / 3D-tiles presets and name words.
 - **Geo:** IfcSite/IfcMapConversion placement, proj4 reprojection, 3D Tiles, basemap, point clouds, splats, 3-point alignment.
 - **Navigator:** search, model-scoped selection sets (with a resolver for legacy ambiguous entries), search sets, property diff, breadcrumb.
-- **AI / integrations:** Groq NL (`/api/nl`, deliberately basic) + own-LLM Smart Bridge Connector (MCP/REST); Revit connector; OpenAEC bridge.
+- **AI / integrations:** the user's own AI over the Smart Bridge (MCP/REST): every function is a command behind `list_commands` / `run_command`, also headless (§21.71); AI titles / triage on the server; Revit connector; OpenAEC bridge.
 - **Collaboration:** two transports, one model — cloud project key (Neon `shared_changes` append-only log, cursor pull, edit-key-gated project DELETE, §21.56) and shared folder (per-user append-only change files, §21.55); records ↔ app state in `shared-session-core.js`, conflicts from the change graph (`shared-log-core.js`) shown to everyone, incl. delete vs edit; viewpoints, confirm-created issues, notes and issues shared.
 - **Other:** walk mode, section planes/box, PWA, i18n (`_cc_t`, `locales/nl.json` complete + `ja.json` starter, browser-language auto-detect that is never persisted and only for packs with manifest `coverage` ≥ 0.95), country packs (nl + geo-only be/ch/gb), WCAG-AA tokens (axe: 0 violations light/dark/mobile on the main screens).
 
@@ -244,9 +244,8 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 - **`ids-conformance.yml`** is still `continue-on-error: true` and fetches the corpus at `development` HEAD. **Pin the corpus commit before making it a required check.**
 - **All workflows run Node 22.** The ESM wasm-pack output (`addons/wasm-engine-pkg/`) can't be `import()`ed by Node 18 (`Unexpected token 'export'`); `release-smart-bridge.yml` sat on Node 18 and failed `npm test` on every run 2026-07-08 → 2026-09-29, blocking bridge releases (fixed: Node 22 + `node22-*` pkg targets — `@yao-pkg/pkg` 6.x has no prebuilt node18 base and would compile Node from source). That workflow auto-releases on every run, so don't add paths to its trigger casually.
 - **Service worker:** it excludes `/api/*` (don't cache API paths) and is network-first for navigations, so static SEO pages aren't hijacked. The `/tour/` hand-off uses IndexedDB `cc-handoff` → `/?load=1`.
-- **Tool catalog:** the single source of truth is the addon `_TOOL_MANIFEST`. `mcp-server.js` fetches `GET /tools` from the bridge and falls back to its static `TOOLS` only before a browser connects. The tool count is regression-checked (`tests/doc-tool-count.test.js`).
+- **AI commands:** the single source of truth is `_COMMANDS` in the smart-bridge addon plus the command palette. Don't add MCP tools; add a command (`tests/ai-tools.test.js`).
 - **Own-LLM access:** the https app can't reach `localhost` LLMs directly (mixed content/CORS), so a local LLM needs the native bridge.
-- **NL pre-block:** don't make it over-eager; conversational text must reach Groq.
 - **2D annotation coordinates** were fixed in v4.15.4. Re-test the transform carefully if you re-implement annotation rendering.
 - **Hidden control characters:** if `Edit` refuses an exact match on text you just read, suspect a hidden control byte. Check with `cat -A`/`od -c`, then fix it with a `node -e` split/join.
 - **Checks before refactors:** grep for an existing helper before adding a new file or abstraction. Twice now a "new" module duplicated an existing helper (`_ccPersistUI`).
@@ -356,6 +355,7 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 
 ## Active Work
 
+- ~~2026-12-23: own AI instead of the built-in assistant, ClashControl as an MCP server with one command registry, headless mode (branch `claude/elegant-cori-7mrtsq`). INTERNALS §21.71.~~ (2026-12-23)
 - ~~2026-12-23: penetration depth far too large on L / U / I shapes (branch `claude/elegant-cori-7mrtsq`), found while evaluating rust-anything and signed distance fields; checked on the Schependomlaan subcontractor models (CC BY 4.0, not in the repo). INTERNALS §21.65.~~ (2026-12-23)
 - ~~2026-10-28: section lost on refresh / workspace switch, selection carried into another project → state-scope registry.~~ (2026-10-28)
 - ~~2026-10-28: back faces of mirrored elements disappearing, orbit drag past the top view, invisible idle drag handles.~~ (2026-10-28)

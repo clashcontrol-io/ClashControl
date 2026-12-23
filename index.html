@@ -789,6 +789,8 @@
     @media(min-width:1100px){ .cc-btn-text-label{display:inline} }
     /* secondary words in the toolbar ("Search", "Engine") only where they fit */
     @media(max-width:1599px){ .cc-tb-wide{display:none} }
+    /* one bottom banner at a time: the privacy choice waits its turn */
+    body:has([data-detection-banner]) .cc-bottom-banner:not([data-detection-banner]){display:none!important}
     /* ── Mobile floating theme toggle ── */
     .cc-mobile-theme{display:none!important}
     body[data-presenting="1"] .cc-mobile-theme{display:none!important}
@@ -1775,7 +1777,6 @@ function startApp() {
     // Rendered-mode lighting controls (sliders surfaced in the toolbar Style popover)
     lightSettings:_ccLoadPref('lightSettings',{sun:1.0, ambient:1.0, exposure:1.0, shadow:1.0, time:13}),
     // Graduated autonomy envelope.  See docs/INTERNALS.md § 21.2
-    aiEnvelope:_ccLoadPref('aiEnvelope',{resolveClashes:'nudge'}),
     // Rooms (IfcSpace volumes) — hidden by default; toggled from the toolbar Style menu.
     showSpaces:_ccLoadPref('showSpaces',false),
     showGridLines:_ccLoadPref('showGridLines',true),
@@ -2167,6 +2168,15 @@ function startApp() {
     try { if (def.init) def.init(window._ccDispatch, function(){ return window._ccLatestState; }); } catch(e) { console.warn('[Addon] init error:', id, e); }
     window.dispatchEvent(new Event('cc-addons-changed'));
   };
+
+  // Switch an integration on and start its connect / download flow. A lazy one
+  // activates async, so the definition is read after activation settles.
+  function _ccEnableAddon(id, d) {
+    return Promise.resolve(_ccAddonActive[id] || window._ccActivateAddon(id)).then(function() {
+      var def = _ccAddons[id];
+      if (def && !def.lazy && _ccAddonActive[id] && def.onEnable) try { def.onEnable(d); } catch(e) { console.warn('[Addon] onEnable error:', id, e); }
+    });
+  }
 
   window._ccDeactivateAddon = function(id) {
     var def = _ccAddons[id];
@@ -15714,6 +15724,7 @@ function startApp() {
   // content, opens the file picker for the user to choose a .bcf/.bcfzip.
   window._ccImportBCF = function(opts) {
     var d = window._ccDispatch;
+    if (opts && opts.buffer) { _runBCFImport(opts.buffer, d); return true; }
     if (opts && opts.base64) {
       try {
         var bin = atob(opts.base64), n = bin.length, u8 = new Uint8Array(n);
@@ -17473,9 +17484,7 @@ function startApp() {
   var _ghostOthers = null;
 
   // ── NL Panel state ──
-  var _nlBackend = 'none'; // 'server' | 'none'
-  var _nlModelStatus = 'idle'; // 'idle'|'ready'|'error'
-  var _nlModelListeners = [];
+
   var _unghostAll = null;
   var _sboxAroundElements = null;
   // Compose screen-space 3D redlines into a captured PNG without mutating the
@@ -20047,6 +20056,13 @@ function startApp() {
             distance: S.orbit.sph.r
           };
         },
+        // World position -> [x, y] across the view (0..1, y down); null behind the camera
+        project: function(p) {
+          if (!S.camera || !p) return null;
+          S.camera.updateMatrixWorld();
+          var v = new THREE.Vector3(p[0], p[1], p[2]).project(S.camera);
+          return v.z > 1 || !isFinite(v.x) ? null : [(v.x + 1) / 2, (1 - v.y) / 2];
+        },
         pan: function(dx,dy,dz) {
           if (!S.camera || !S.orbit) return;
           var v = new THREE.Vector3(dx||0,dy||0,dz||0); S.camera.position.add(v); S.orbit.target.add(v); S.orbit.sync(); S.orbit.apply(); invalidate(3);
@@ -20170,11 +20186,35 @@ function startApp() {
               items: rm.items.map(function(it){ return { key: it.key, title: it.title, size: it.items.length, ids: it.items.map(function(c){ return c.id; }) }; }) };
           },
           get snapshots() { return window._ccClashSnapshots || null; },
+          open: function(clashId){
+            var c = ((window._ccLatestState || {}).clashes || []).find(function(x){ return x.id === clashId; });
+            if (c) _ccOpenReviewItem({ lead: c }, window._ccDispatch);
+            return !!c;
+          },
           exportBCF: function(scope, version){
             var st = window._ccLatestState;
             if (!st) return 0;
             return _ccExportClashesBCF(st, scope === 'shown' ? 'shown' : 'all', version || '2.1', scope === 'shown' ? _ccReviewModel(st).clashes : null);
           }
+        },
+        // Every command of the command palette, for automation.
+        commands: {
+          list: function(query){
+            var q = String(query || '').toLowerCase();
+            return _ccBuildCommands(window._ccLatestState, window._ccDispatch)
+              .filter(function(c){ return !q || (c.label + ' ' + c.group + ' ' + (c.keywords || '')).toLowerCase().indexOf(q) >= 0; })
+              .map(function(c){ return { label: c.label, group: c.group }; });
+          },
+          run: function(label){
+            var c = _ccBuildCommands(window._ccLatestState, window._ccDispatch).find(function(x){ return x.label === label; });
+            if (c) c.onSelect();
+            return !!c;
+          }
+        },
+        // The tools a connected AI gets, without a bridge: list() and call(name, args), both promises.
+        tools: {
+          list: function(){ return window._ccEnsureAddon('smart-bridge').then(function(){ return window._ccTools.list(); }); },
+          call: function(name, args){ return window._ccEnsureAddon('smart-bridge').then(function(){ return window._ccTools.call(name, args); }); }
         },
         parkModel:        function(id){ if (window._ccParkModel) return window._ccParkModel(id); },
         restoreModel:     function(id){ if (window._ccRestoreParkedModel) return window._ccRestoreParkedModel(id); },
@@ -42806,7 +42846,7 @@ function startApp() {
               </div>
               <div style=${{display:'flex',gap:'var(--space-1)',flexShrink:0}}>
                 <input type="text" placeholder=${_cc_t('ph.eGMepAbc123','e.g. MEP-abc123')} id="cc-join-key"
-                  style=${{...S_INPUT,width:'9rem',fontSize:'var(--text-xs)',fontFamily:'var(--font-mono)'}} />
+                  style=${{...S_INPUT,width:'11rem',fontSize:'var(--text-xs)',fontFamily:'var(--font-mono)'}} />
                 <button onClick=${function(){
                   var key = document.getElementById('cc-join-key').value.trim();
                   if (!key) return;
@@ -42841,49 +42881,8 @@ function startApp() {
         }()}
         </${React.Fragment}>`}
         ${activeTab==='ai' && html`<${React.Fragment}>
-        <div style=${SEC}>${_cc_t('settings.ai.section','AI / Natural Language')}</div>
-        <div style=${TROW}>
-          <div>
-            <div style=${TLBL}>${_cc_t('settings.ai.status','AI Status')}</div>
-            <div style=${TSUB}>${(function(){
-              if (!_serverAIAvailable) return _cc_t('settings.ai.notConfigured','NL not configured — basic regex commands still work. GROQ_API_KEY isn\'t set on the server, or the health probe is failing.');
-              // Render the actual configured model rather than a hardcoded
-              // name so the copy stays accurate as the backend changes.
-              // /api/nl is Groq; /api/title + /api/triage are Gemma.
-              var nl = _serverAIModel ? ' (' + _serverAIModel + ')' : '';
-              var tri = _serverTriageModel ? ' ' + _cc_t('settings.ai.triageRunsOn','Triage + titles run on {model}.',{model:_serverTriageModel}) : '';
-              return _cc_t('settings.ai.connected','Connected — ClashControl Coordinator{model}.{triage} No setup needed.',{model:nl,triage:tri});
-            })()}</div>
-          </div>
-          <span role="status" style=${{fontSize:'var(--text-sm)',color:_serverAIAvailable?'var(--color-success-fg)':'var(--color-danger-fg)',flexShrink:0}}>${_serverAIAvailable ? _cc_t('settings.ai.statusConnected','Connected') : _cc_t('settings.ai.statusOffline','Offline')}</span>
-        </div>
-        ${function(){
-          // Autonomy envelope (Day, AEC Magazine, Apr 2026). What the built-in
-          // assistant is allowed to do for clash resolution without escalation.
-          // State + persistence already wired (s.prefs.aiEnvelope). This is
-          // just the user-visible toggle; the NL pipeline reads from state.
-          var _env = (p.aiEnvelope && p.aiEnvelope.resolveClashes) || 'nudge';
-          var setEnv = function(v){ d({t:A.UPD_PREFS, u:{aiEnvelope: Object.assign({}, p.aiEnvelope||{}, {resolveClashes:v})}}); };
-          var BTN = function(v, label){
-            var on = _env === v;
-            return html`<button onClick=${function(){setEnv(v);}}
-              style=${{...S_BTN, padding:'var(--space-1) var(--space-2)', background: on ? 'var(--accent)' : 'var(--bg-secondary)',
-                color: on ? '#fff' : 'var(--text-secondary)', fontWeight: on ? 600 : 500,
-                fontSize:'var(--text-xs)', borderRadius:'var(--radius-sm)', border: on ? 'none' : '1px solid var(--border)'}}>${label}</button>`;
-          };
-          return html`<div style=${TROW}>
-            <div>
-              <div style=${TLBL}>${_cc_t('settings.ai.authority','Clash-resolution authority')}</div>
-              <div style=${TSUB}>${_env === 'nudge'
-                ? _cc_t('settings.ai.nudgeSub','Nudge — built-in assistant stays basic; resolve/fix-clash queries route to your own LLM via the Smart Bridge Connector (or show a connect prompt).')
-                : _cc_t('settings.ai.suggestSub','Suggest — your own LLM may reason about resolutions and reply with options. ClashControl never auto-dispatches state changes; the architect remains the decision-maker.')}</div>
-            </div>
-            <div style=${{display:'flex',gap:'var(--space-1)',flexShrink:0}}>
-              ${BTN('nudge',_cc_t('settings.ai.nudge','Nudge'))}
-              ${BTN('suggest',_cc_t('settings.ai.suggest','Suggest'))}
-            </div>
-          </div>`;
-        }()}
+        <div style=${SEC}>${_cc_t('settings.ai.section','Your AI')}</div>
+        <${AiConnect} s=${s} d=${d} />
         </${React.Fragment}>`}
         ${activeTab==='issues' && html`<${React.Fragment}>
         <div style=${SEC}>${_cc_t('settings.issues.section','Issue Defaults')}</div>
@@ -45516,45 +45515,6 @@ function startApp() {
 
   // ── Natural Language Command Engine ──────────────────────────── docs/INTERNALS.md §17
 
-  // ── Server AI health check ───────────────────────────────────────
-  var _serverAIAvailable = false;
-  // Reflects /api/health response so user-facing copy (Settings ▸ AI status,
-  // toasts, etc.) can show what's actually configured instead of stale
-  // hardcoded model names. Populated by the health probe below.
-  var _serverAIModel = null;        // e.g. "groq:llama-3.3-70b-versatile"
-  var _serverTriageModel = null;    // e.g. "gemma-4-31b-it"
-
-  function checkServerAI() {
-    var dbg = (function(){ try { return localStorage.getItem('cc_debug')==='1'; } catch(e){ return false; } })();
-    if (dbg) console.log('%c[CC health → /api/health]','color:#60a5fa;font-weight:bold');
-    return fetch('/api/health')
-      .then(function(r){
-        if (dbg) console.log('%c[CC health ← '+r.status+']','color:'+(r.ok?'#22c55e':'#f87171')+';font-weight:bold', r);
-        if (!r.ok) return { ai: false, db: false };
-        return r.json();
-      })
-      .then(function(data){
-        if (dbg) console.log('[CC health data]', data);
-        _serverAIAvailable = !!data.ai;
-        _serverAIModel     = (typeof data.model === 'string') ? data.model : null;
-        _serverTriageModel = (data.titleTriage && data.titleTriage.model) || null;
-        if (data.ai) {
-          _nlBackend = 'server';
-          _nlModelStatus = 'ready';
-          _nlModelListeners.forEach(function(cb){ cb('ready', 100); });
-          if (dbg) console.log('%c[CC AI ready] backend=server model='+(data.model||'?'),'color:#22c55e;font-weight:bold');
-        } else if (dbg) {
-          console.warn('[CC AI NOT ready] /api/health returned ai:false', data);
-        }
-        return data;
-      })
-      .catch(function(err){
-        if (dbg) console.error('%c[CC health ✗]','color:#f87171;font-weight:bold', err);
-        _serverAIAvailable = false;
-        return { ai: false, db: false };
-      });
-  }
-
   // ── Shared project via project key (cloud; docs/INTERNALS.md §21.56) ──
   // The project is an append-only change log on the server (api/project.js
   // v2), the same records and the same conflict rule as the shared folder:
@@ -45930,7 +45890,6 @@ function startApp() {
   }
   window._ccGenerateAITitles = _aiGenerateTitles;
 
-  // ── Server NL call ──────────────────────────────────────────────
   try {
     if (location.search.indexOf('debug=1') !== -1) localStorage.setItem('cc_debug','1');
     if (location.search.indexOf('debug=0') !== -1) localStorage.removeItem('cc_debug');
@@ -45938,44 +45897,7 @@ function startApp() {
   function _ccDbg() {
     try { return localStorage.getItem('cc_debug') === '1'; } catch(e) { return false; }
   }
-  function callServerNL(command, context, replyContext) {
-    var _loc = (typeof window._ccUiLocale === 'function') ? window._ccUiLocale() : null;
-    var body = { command: command, context: _loc ? Object.assign({}, context, { locale: _loc }) : context };
-    if (replyContext) body.replyContext = replyContext;
-    var t0 = Date.now();
-    if (_ccDbg()) console.log('%c[CC NL → /api/nl]','color:#60a5fa;font-weight:bold', { command: command, hasContext: !!context, hasReply: !!replyContext, body: body });
-    return fetch('/api/nl', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body)
-    }).then(function(r) {
-      var dt = Date.now() - t0;
-      var statusColor = r.ok ? '#22c55e' : (r.status === 429 ? '#f59e0b' : '#f87171');
-      if (_ccDbg()) console.log('%c[CC NL ← '+r.status+' '+dt+'ms]','color:'+statusColor+';font-weight:bold', r);
-      if (!r.ok) {
-        return r.text().then(function(txt) {
-          var isQuota = r.status === 429;
-          if (_ccDbg()) (isQuota ? console.warn : console.error)('[CC NL body]', txt);
-          var err = new Error('Server NL ' + r.status + ': ' + txt.slice(0,200));
-          err.status = r.status;
-          err.quotaExceeded = isQuota;
-          throw err;
-        });
-      }
-      return r.json().then(function(j) {
-        if (_ccDbg()) console.log('[CC NL parsed]', j);
-        return j;
-      });
-    }).catch(function(err) {
-      if (_ccDbg()) {
-        var quiet = err && err.quotaExceeded;
-        (quiet ? console.warn : console.error)('%c[CC NL ✗]','color:'+(quiet?'#f59e0b':'#f87171')+';font-weight:bold', err);
-      }
-      throw err;
-    });
-  }
-
-  // ── Server action dispatcher (structured intent from Gemma 4) ──
+  // ── Structured command dispatcher (used by the offline commands) ──
   function dispatchServerAction(action, s, d) {
     if (!action || !action.intent) return null;
 
@@ -46325,45 +46247,6 @@ function startApp() {
       }
     }
 
-    // ── /smart — route to SmartBridge built-in LLM agent (Ollama / OpenAI) ───
-    if (/^\/smart\b/i.test(raw.trim())) {
-      var _sbMsg = raw.trim().slice(6).trim();
-      if (!_sbMsg) return Promise.resolve(
-        _cc_t('nl.reply.smartUsage','/smart <message> — sends your message to the Smart Bridge LLM agent (Ollama / OpenAI).\nExample: /smart show me all structural clashes\n\nRequires the Smart Bridge addon to be connected with Ollama or OpenAI configured.')
-      );
-      var _sbHistory = (window._ccLatestState && window._ccLatestState.smartBridge && window._ccLatestState.smartBridge.chatMessages) || [];
-      return _ccSbChat({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: _sbMsg,
-          history: _sbHistory.map(function(m) { return { role: m.role, content: m.content }; })
-        })
-      })
-      .then(function(r) {
-        if (!r.ok) return r.json().then(function(j) { throw new Error(j.error || ('HTTP ' + r.status)); });
-        return r.json();
-      })
-      .then(function(j) {
-        // Mirror conversation into the Smart Bridge addon chat panel
-        if (d) d({ t: 'UPD_SMART_BRIDGE', u: {
-          chatMessages: _sbHistory.concat([
-            { role: 'user',      content: _sbMsg },
-            { role: 'assistant', content: j.response || '' }
-          ]),
-          chatBusy: false, chatError: null
-        }});
-        return _captureNL(j.response || '', 'smart-bridge');
-      })
-      .catch(function(e) {
-        var msg = e.message || String(e);
-        if (/fetch|Failed to fetch|ECONNREFUSED|refused|network/i.test(msg)) {
-          return _cc_t('nl.reply.smartBridgeIsNotRunning','Smart Bridge is not running. Enable the Smart Bridge addon and wait for it to connect.');
-        }
-        return _cc_t('nl.reply.smartBridge','Smart Bridge: {msg}',{msg:msg});
-      });
-    }
-
     if (!replyContext && _fastPathEnabled()) {
       var _fpt = raw.trim().toLowerCase();
       if (_isFastPathCommand(_fpt)) {
@@ -46375,7 +46258,7 @@ function startApp() {
         }
       }
       _nlFastStats.misses++;
-      if (_ccDbg()) console.log('%c[CC NL → server]','color:#60a5fa', { input: raw, hits: _nlFastStats.hits, misses: _nlFastStats.misses });
+      if (_ccDbg()) console.log('%c[CC NL → parser]','color:#60a5fa', { input: raw, hits: _nlFastStats.hits, misses: _nlFastStats.misses });
     }
 
     if (!replyContext) {
@@ -46402,109 +46285,9 @@ function startApp() {
       }
     }
 
-    // ── Tiered AI: basic assistant vs. your own LLM ──  See docs/INTERNALS.md § 21.7
-    if (!replyContext) {
-      var _solveRx = /\b(resolv\w*|solv\w*|fix(?:ing|es|ed)?|deconflict\w*|mitigat\w*|work[\s-]?around|recommend\w*|suggest\w*|propose\w*)\b/i;
-      var _aboutClash = /\b(clash\w*|conflict\w*|collision\w*|overlap\w*|intersect\w*)\b/i;
-      if (_solveRx.test(raw) && _aboutClash.test(raw)) {
-        var _envMode = (s.prefs && s.prefs.aiEnvelope && s.prefs.aiEnvelope.resolveClashes) || 'nudge';
-        var _sbSolve = (window._ccLatestState && window._ccLatestState.smartBridge) || {};
-        if (_sbSolve.connected && _sbSolve.llmConnected) {
-          var _shSolve = _sbSolve.chatMessages || [];
-          return _ccSbChat({
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: raw, history: _shSolve.map(function(m){ return { role: m.role, content: m.content }; }) })
-          })
-          .then(function(r) { if (!r.ok) return r.json().then(function(j){ throw new Error(j.error || ('HTTP ' + r.status)); }); return r.json(); })
-          .then(function(j) {
-            if (d) d({ t: 'UPD_SMART_BRIDGE', u: {
-              chatMessages: _shSolve.concat([{ role: 'user', content: raw }, { role: 'assistant', content: j.response || '' }]),
-              chatBusy: false, chatError: null
-            }});
-            return _captureNL(j.response || '', 'smart-bridge-solve');
-          })
-          .catch(function() {
-            return _captureNL(_cc_t('nl.reply.couldntReachLlm',"Couldn't reach your connected LLM — check Smart Bridge ▸ Connector, then try again."), 'nudge-connect');
-          });
-        }
-        return Promise.resolve(_captureNL(_cc_t('nl.reply.resolvingNeedsStrongerModel',"Resolving clashes is beyond the basic built-in assistant — it needs a stronger model. Connect your own AI in one click via Smart Bridge ▸ Connector (Ollama, LM Studio, or your Claude Desktop app), and it'll reason over the actual geometry to suggest fixes. I'll keep handling the basics here."), 'nudge-connect'));
-      }
-    }
-
-    var modelList = s.models.length ? s.models.map(function(m){
-      var disc = m.discipline ? ' ('+m.discipline+')' : '';
-      return m.name + disc;
-    }).join(', ') : 'none';
-    var uniqueDisciplines = {};
-    (s.models || []).forEach(function(m){ if (m.discipline) uniqueDisciplines[m.discipline] = true; });
-    var discList = Object.keys(uniqueDisciplines);
-    var r = s.rules || {};
-    var openClashes = s.clashes ? s.clashes.filter(function(c){return c.status!=='resolved';}).length : 0;
-    // Spatial reference for position-aware queries ("clashes on level 2", "near
-    // grid A-3"). Levels come from every model's storeyData; grids from the Revit
-    // bridge (model.gridLines). Both are deduped and summarised for the assistant.
-    var _levelSeen = {}, _levels = [];
-    // elevation in metres (each model's own unit), like clash elevations
-    (s.models || []).forEach(function(m){ (m.storeyData || []).forEach(function(sd){ if (!sd || !sd.name) return; var _em = _ccStoreyElevM(m, sd, s.prefs); var k = sd.name + '@' + _em; if (!_levelSeen[k]) { _levelSeen[k] = 1; _levels.push({ name: sd.name, elevation: _em }); } }); });
-    _levels.sort(function(a,b){ return (a.elevation||0) - (b.elevation||0); });
-    var _gridSeen = {}, _gridNames = [];
-    (s.models || []).forEach(function(m){ (m.gridLines || []).forEach(function(g){ if (g && g.name && !_gridSeen[g.name]) { _gridSeen[g.name] = 1; _gridNames.push(g.name); } }); });
-    var context = {
-      models: modelList,
-      modelCount: (s.models || []).length,
-      modelDetails: (s.models || []).map(function(m){
-        return { name: m.name, discipline: m.discipline || '', visible: m.visible !== false, elementCount: (m.elements && m.elements.length) || 0 };
-      }),
-      disciplineCount: discList.length,
-      disciplines: discList.join(', ') || 'none',
-      levels: _levels,
-      levelNames: _levels.map(function(l){ return l.name; }),
-      grids: _gridNames,
-      hasGrids: _gridNames.length > 0,
-      maxGap: r.maxGap, hard: !!r.hard, modelA: r.modelA, modelB: r.modelB,
-      clashCount: s.clashes ? s.clashes.length : 0,
-      openClashCount: openClashes,
-      issueCount: s.issues ? s.issues.length : 0,
-      activeTab: s.tab || 'clashes',
-      activeFilters: s.filters ? JSON.stringify(s.filters) : 'none',
-      projectName: (s.projectList && s.activeProject) ? (s.projectList.find(function(p){return p.id===s.activeProject;})||{}).name||'default' : 'default',
-      isShared: !!(s.sharedProjectId),
-    };
-    return callServerNL(raw, context, replyContext)
-      .then(function(action) { return _captureNL(dispatchServerAction(action, s, d), 'server'); })
-      .catch(function(err) {
-        var regexResult = processNLCommand(raw, s, d);
-        if (regexResult !== null) return _captureNL(regexResult, 'regex-fallback');
-        var _quotaMsg = _cc_t('nl.reply.aiOverQuota',"AI is over quota right now. Connect your own AI in one click via the Smart Bridge (open the AI panel ▸ Connector) to skip server limits — or I can still handle simple commands like 'help', 'run detection', 'show open clashes', or 'export bcf'.");
-        // Server AI failed (usually quota). If the user has connected their
-        // own LLM through the Connector (Smart Bridge), use it instead of
-        // giving up — this is the "Gemma over limit -> your own AI" path.
-        var _sbState = (window._ccLatestState && window._ccLatestState.smartBridge) || {};
-        if (!replyContext && _sbState.connected && _sbState.llmConnected) {
-          var _sbHist = _sbState.chatMessages || [];
-          return _ccSbChat({
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: raw, history: _sbHist.map(function(m){ return { role: m.role, content: m.content }; }) })
-          })
-          .then(function(r) { if (!r.ok) return r.json().then(function(j){ throw new Error(j.error || ('HTTP ' + r.status)); }); return r.json(); })
-          .then(function(j) {
-            if (d) d({ t: 'UPD_SMART_BRIDGE', u: {
-              chatMessages: _sbHist.concat([{ role: 'user', content: raw }, { role: 'assistant', content: j.response || '' }]),
-              chatBusy: false, chatError: null
-            }});
-            return _captureNL(j.response || '', 'smart-bridge-fallback');
-          })
-          .catch(function() {
-            return _captureNL(err && err.quotaExceeded ? _quotaMsg : null, err && err.quotaExceeded ? 'offline-quota' : 'offline');
-          });
-        }
-        if (err && err.quotaExceeded) {
-          return _captureNL(_quotaMsg, 'offline-quota');
-        }
-        return _captureNL(null, 'offline');
-      });
+    // Fixed commands only: anything else is for the user's own AI (§21.71).
+    var _own = processNLCommand(raw, s, d);
+    return Promise.resolve(_captureNL(_own, _own === null ? 'offline' : 'regex'));
   }
 
   // Localised " | hard | max gap 50mm ..." suffix for the assistant's "Running: A vs B" lines.
@@ -47802,6 +47585,38 @@ function startApp() {
 
   // ── Natural Language Command Panel ───────────────────────────── docs/INTERNALS.md §17
 
+  function _ccAiLabel(s) { return (s.smartBridge || {}).connected ? _cc_t('aiChat.tabAskAi','Ask AI') : _cc_t('ai.connectShort','Connect AI'); }
+  function _ccOpenAiSettings(d) { window._ccAddonsFocus = 'smart-bridge'; d({t:A.SETTINGS,v:false}); d({t:A.TAB,v:'addons'}); }
+
+  // "Connect your own AI": the one card for it, in the AI panel and in Settings.
+  function AiConnect(props) {
+    var s = props.s, d = props.d, sb = s.smartBridge || {};
+    var busy = sb.connecting || sb.installing;
+    var LINK = {background:'none',border:'none',padding:0,cursor:'pointer',color:'var(--accent)',fontSize:'var(--text-xs)',fontFamily:'inherit',textDecoration:'underline',alignSelf:'flex-start'};
+    var TXT = {fontSize:'var(--text-sm)',color:'var(--text-secondary)',lineHeight:'var(--leading-base)'};
+    return html`<div data-cc-ai-connect style=${{display:'flex',flexDirection:'column',gap:'var(--space-2)',padding:'var(--space-3)',background:'var(--card-bg)',border:'1px solid var(--border)',borderRadius:'var(--radius-lg)'}}>
+      <div style=${{fontSize:'var(--text-md)',fontWeight:'var(--weight-semibold)',color:'var(--text-primary)',display:'flex',alignItems:'center',gap:'var(--space-2)'}}>
+        ${sb.connected && html`<span data-cc-status="1" style=${{width:6,height:6,borderRadius:'50%',background:'var(--color-success)'}}></span>`}
+        ${sb.connected ? _cc_t('ai.connected','Your AI is connected') : _cc_t('ai.connectTitle','Connect your own AI')}</div>
+      <div style=${TXT}>${sb.connected
+        ? _cc_t('ai.connectedSub','Ask for anything in Claude, ChatGPT or your own AI app: it works in this window. To chat here too, choose a model in the AI settings.')
+        : _cc_t('ai.connectSub','Claude, ChatGPT or a model on your own computer can then do everything you can do here: find and explain clashes, measure, walk through the model, make issues.')}</div>
+      ${window.innerWidth <= 768
+        ? html`<div style=${TXT}>${_cc_t('ai.useComputer','Open ClashControl on a computer to connect your AI.')}</div>`
+        : sb.connected ? html`<button onClick=${function(){ _ccOpenAiSettings(d); }} style=${{...S_BTN,alignSelf:'flex-start'}}>${_cc_t('ai.settings','AI settings')}</button>`
+        : html`<${React.Fragment}>
+          <button data-cc-ai-connect-btn disabled=${busy} onClick=${function(){ _ccEnableAddon('smart-bridge', d); }}
+            style=${{...S_BTN,background:'var(--accent)',color:'var(--accent-contrast)',border:'none',fontSize:'var(--text-base)',fontWeight:'var(--weight-semibold)',padding:'var(--space-2) var(--space-3)',opacity:busy?0.6:1}}>
+            ${busy ? _cc_t('ai.connecting','Connecting…') : sb.failed ? _cc_t('ai.tryAgain','Try again') : _cc_t('ai.connectBtn','Connect your AI')}</button>
+          <div role="status" style=${{...TXT,fontSize:'var(--text-xs)',color:'var(--text-muted)'}}>${sb.installing
+            ? _cc_t('ai.installing','Open the downloaded file. ClashControl connects by itself.')
+            : sb.failed ? _cc_t('ai.failed','Smart Bridge did not answer. Start it, then try again.')
+            : _cc_t('ai.note','Uses Smart Bridge, a small free program on your computer. Your models stay on your computer; your AI only gets what it asks for.')}</div>
+          <button onClick=${function(){ _ccOpenAiSettings(d); }} style=${LINK}>${_cc_t('ai.more','More options')}</button>
+        </${React.Fragment}>`}
+    </div>`;
+  }
+
   function NLCommandPanel(props) {
     var s = props.s, d = props.d;
     var stOpen = useState(false), open = stOpen[0], _setOpenRaw = stOpen[1];
@@ -47818,9 +47633,9 @@ function startApp() {
     window._ccNLClose = function(){ setOpen(false); };
     window._ccNLIsOpen = function(){ return open; };
     window._ccNLSetInput = function(text){ setInput(text); };
-    window._ccNLSetStatus = function(status, back){ setLLMStatus(status); setBackend(back); };
     var _chatStorageKey = 'cc_chat_msgs_' + (s.activeProject || 'default');
-    var _greeting = {role:'assistant', text:_cc_t('nl.greeting','Hi — I\'m the ClashControl Coordinator. Tell me what you need, or pick a suggestion below. I work best with short, scoped commands like "check walls vs pipes" or "group by storey". For deeper triage, click Triage on any cluster card.')};
+    var gateFrom = useRef(-1); // while no AI is connected only this session's messages show
+    var _greeting = {role:'assistant', text:_cc_t('ai.greeting','What do you want to know or do? I can use everything in ClashControl.')};
     var stMsgs = useState(function(){
       try {
         var raw = localStorage.getItem(_chatStorageKey);
@@ -47832,6 +47647,7 @@ function startApp() {
       return [_greeting];
     });
     var msgs = stMsgs[0], setMsgs = stMsgs[1];
+    if (gateFrom.current < 0) gateFrom.current = msgs.length;
     useEffect(function(){
       try {
         var serialisable = msgs.filter(function(m){ return !m.detecting; }).map(function(m){
@@ -47858,8 +47674,17 @@ function startApp() {
     var stInput = useState(''), input = stInput[0], setInput = stInput[1];
     var stLoading = useState(false), loading = stLoading[0], setLoading = stLoading[1];
     var stModelLoading = useState(!!window._ccModelLoading), modelLoading = stModelLoading[0], setModelLoading = stModelLoading[1];
-    var stLLMStatus = useState(_nlModelStatus), llmStatus = stLLMStatus[0], setLLMStatus = stLLMStatus[1];
-    var stBackend = useState(_nlBackend), backend = stBackend[0], setBackend = stBackend[1];
+    var sb = s.smartBridge || {}, aiOn = !!sb.connected;
+    // Chatting here needs a model behind the bridge; without one the AI works
+    // from its own app (Claude, ChatGPT) and this panel only says so.
+    var stReady = useState(false), chatReady = stReady[0] && aiOn, setChatReady = stReady[1];
+    useEffect(function() {
+      if (!aiOn || !window._ccSmartBridgeFetch) { setChatReady(false); return; }
+      var live = true;
+      window._ccSmartBridgeFetch('/llm/health').then(function(r){ if (live) setChatReady(r.ok); }, function(){ if (live) setChatReady(false); });
+      return function(){ live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setChatReady is a useState setter
+    }, [aiOn, sb.llmConfig, sb.chatError]);
     var inputRef = useRef(null);
     var bottomRef = useRef(null);
     var detectMsgIdx = useRef(-1);
@@ -47892,6 +47717,7 @@ function startApp() {
             if (Array.isArray(parsed) && parsed.length) restored = parsed;
           }
         } catch(e) {}
+        gateFrom.current = restored ? restored.length : 1;
         setMsgs(restored || [{role:'assistant', text:_cc_t('nl.newProjectLoaded','New project loaded. What do you need?')}]);
       }
       window.addEventListener('cc-project-switch', onSwitch);
@@ -47997,27 +47823,13 @@ function startApp() {
     }, [open]);
 
     useEffect(function() {
-      if (!open && !isDocked) return;
-      setLLMStatus(_nlModelStatus);
-      setBackend(_nlBackend);
-      if (_nlBackend === 'server' || _nlModelStatus === 'ready') return;
-      var listener = function(st) {
-        setLLMStatus(st); setBackend(_nlBackend);
-      };
-      _nlModelListeners.push(listener);
-      checkServerAI().then(function() {
-        setBackend(_nlBackend);
-        setLLMStatus(_nlModelStatus);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- setBackend, setLLMStatus are useState setters (stable identity; the lint cannot see through the `var st = useState()` destructuring)
-    }, [open, isDocked]);
-
-    useEffect(function() {
       if ((open || isDocked) && inputRef.current) setTimeout(function(){ inputRef.current && inputRef.current.focus(); }, 80);
     }, [open, isDocked]);
 
     useEffect(function() {
-      if (bottomRef.current) bottomRef.current.scrollIntoView({behavior:'smooth'});
+      // the list only: scrollIntoView also moved the whole page up
+      var box = bottomRef.current && bottomRef.current.parentElement;
+      if (box) box.scrollTo({top:box.scrollHeight, behavior:'smooth'});
     }, [msgs]);
 
     function executeDetection(rules) {
@@ -48209,6 +48021,16 @@ function startApp() {
       var text = (override || input).trim();
       if (!text) return;
       setInput('');
+      if (chatReady) {
+        var history = msgs.filter(function(m){ return m.text; }).slice(-20).map(function(m){ return { role: m.role, content: m.text }; });
+        setMsgs(function(m){ return m.concat([{role:'user', text:text}]); });
+        setLoading(true);
+        _ccSbChat({ method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ message: text, history: history }) })
+          .then(function(r){ return r.json().then(function(j){ if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j.response || _cc_t('nl.reply.done','Done.'); }); })
+          .catch(function(e){ return _cc_t('ai.error','Your AI did not answer: {msg}',{msg: e.message || String(e)}); })
+          .then(function(t){ setMsgs(function(m){ return m.concat([{role:'assistant', text:t}]); }); setLoading(false); });
+        return;
+      }
       var steps = text.split(/\s*;\s*|\s+then\s+/i).filter(function(s){return s.trim();});
       if (steps.length > 1) {
         setMsgs(function(m){ return m.concat([{role:'user', text:text}]); });
@@ -48256,9 +48078,7 @@ function startApp() {
         return;
       }
       setLoading(true);
-      var replyCtx = replyTo ? replyTo.text : null;
-      setReplyTo(null); // clear reply context after capture
-      processNLCommandWithLLM(text, s, d, replyCtx).then(function(rawResult) {
+      processNLCommandWithLLM(text, s, d).then(function(rawResult) {
         if (rawResult && rawResult._clashSetup && rawResult._runNow) {
           var fnA = rawResult.nameA, fnB = rawResult.nameB, fnRules = rawResult.rules;
           setMsgs(function(m){ return m.concat([{role:'assistant', text:_cc_t('nl.reply.runningAvsB','Running: {a} vs {b}{flags}…',{a:fnA,b:fnB,flags:_nlRunFlags(fnRules,{self:1})})}]); });
@@ -48282,7 +48102,7 @@ function startApp() {
             nlFeedbackRef.current = {input: text};
             setMsgs(function(m){ return m.concat([{role:'assistant', text:_cc_t('nl.reply.didntUnderstandDescribe','I didn\'t understand that. Could you describe what you wanted to happen? This helps me learn and serve you better next time.\n\n*(Or try: "check structural vs MEP", "find near misses", "how many clashes?", or "help")*')}]); });
           } else {
-            setMsgs(function(m){ return m.concat([{role:'assistant', text:_cc_t('nl.reply.notSureWhatYouMean','Not sure what you mean. Try: "check structural vs MEP", "find near misses", "how many clashes?", or "help".')}]); });
+            setMsgs(function(m){ return m.concat([{role:'assistant', text:_cc_t('ai.needsOwn','That is not one of the fixed commands. Connect your own AI to ask anything.')}]); });
           }
         }
         setLoading(false);
@@ -48297,8 +48117,6 @@ function startApp() {
     var stW = useState(500), panelW = stW[0], setPanelW = stW[1];
     var stH = useState(300), panelH = stH[0], setPanelH = stH[1];
     var dragRef = useRef(null);
-    var stFeedback = useState({}), feedback = stFeedback[0], setFeedback = stFeedback[1];
-    var stReplyTo = useState(null), replyTo = stReplyTo[0], setReplyTo = stReplyTo[1];
     var stCopied = useState(-1), copiedIdx = stCopied[0], setCopiedIdx = stCopied[1];
     function onResizeStart(e, dir) {
       e.preventDefault();
@@ -48314,7 +48132,6 @@ function startApp() {
       document.addEventListener('mouseup', onUp);
     }
 
-    var isDark = (s.prefs && s.prefs.theme) !== 'light';
     var panelBg  = 'var(--bg-secondary)';
     var borderCol = 'var(--border)';
     var textCol  = 'var(--text-primary)';
@@ -48325,58 +48142,18 @@ function startApp() {
     var isDetecting = s.detecting;
     var _isMobile = window.innerWidth <= 768;
     var isDocked = !!props.docked && !_isMobile;
-    var _serverReady = _serverAIAvailable;
-    var backendLabel = window._ccTourActive ? _cc_t('nl.aiLoaded','AI loaded') : _serverReady ? _cc_t('nl.coordinator','Coordinator') : backend === 'server' ? _cc_t('nl.coordinator','Coordinator') : null;
-    var backendColor = window._ccTourActive ? 'var(--accent)' : _serverReady ? '#22c55e' : mutedCol;
-
     /* The round bottom-right Ask bubble was removed in v6: AI is a peer
        command in Cmd-K (every menu, every tool, plus "Ask the assistant").
        The chat panel itself is still reachable via Cmd-K → "Open AI chat". */
     if (!isDocked && !open) return null;
 
-    function renderAIFeedback(msgIdx, msgText) {
-      var fb = feedback[msgIdx];
-      var thumbStyle = function(active, color) { return {
-        background:'none', border:'none', cursor:'pointer', fontSize:'var(--text-xs)', padding:'2px var(--space-1)', display:'inline-flex', alignItems:'center',
-        borderRadius:'var(--radius-xs)', opacity: active ? 1 : 0.4, color: active ? color : mutedCol,
-        transition:'opacity .15s'
-      }; };
-      var showCorrection = fb === 'down_expand';
-      return html`<div style=${{display:'flex', alignItems:'center', gap:'var(--space-1)', marginTop:'var(--space-1)'}}>
-        <button onClick=${function(){
-          setFeedback(function(prev){ var n=Object.assign({},prev); n[msgIdx]='up'; return n; });
-          _sendTrainingData({ type:'nl_command', input: msgs[msgIdx-1] ? msgs[msgIdx-1].text : '', matched: true,
-            feedbackType:'thumbs_up', action: msgText.substring(0,60), appVersion: CC_VERSION.v });
-        }} title=${_cc_t('nl.feedback.goodResponse','Good response')} style=${thumbStyle(fb==='up','#4ade80')}>▲</button>
-        <button onClick=${function(){
-          setFeedback(function(prev){ var n=Object.assign({},prev); n[msgIdx] = fb==='down_expand' ? 'down' : 'down_expand'; return n; });
-          if (fb !== 'down_expand') {
-            _sendTrainingData({ type:'nl_command', input: msgs[msgIdx-1] ? msgs[msgIdx-1].text : '', matched: false,
-              feedbackType:'thumbs_down', action: msgText.substring(0,60), appVersion: CC_VERSION.v });
-          }
-        }} title=${_cc_t('nl.feedback.wrongResponseTitle','Wrong response')} style=${thumbStyle(fb==='down'||fb==='down_expand','#f87171')}>▼</button>
-        <button onClick=${function(){ setReplyTo({idx:msgIdx, text:msgText}); if(inputRef.current) inputRef.current.focus(); }}
-          title=${_cc_t('nl.feedback.replyToMessage','Reply to this message')} style=${thumbStyle(false, mutedCol)}>↩</button>
-        ${showCorrection && html`<div style=${{display:'flex',gap:'var(--space-1)',flex:1}}>
-          ${[_cc_t('nl.feedback.wrongModels','Wrong models'),_cc_t('nl.feedback.wrongGap','Wrong gap'),_cc_t('nl.feedback.wrongAction','Wrong action'),_cc_t('nl.feedback.gibberish','Gibberish')].map(function(label){
-            return html`<button key=${label} onClick=${function(){
-              _sendTrainingData({ type:'nl_command', input: msgs[msgIdx-1] ? msgs[msgIdx-1].text : '', matched: false,
-                feedbackType:'correction', correctionIntent: label, appVersion: CC_VERSION.v });
-              setFeedback(function(prev){ var n=Object.assign({},prev); n[msgIdx]='down'; return n; });
-            }} style=${{background:'var(--bg-secondary)',border:'1px solid '+borderCol,borderRadius:'var(--radius-xs)',
-              padding:'2px var(--space-1)',fontSize:'var(--text-2xs)',color:mutedCol,cursor:'pointer'}}>${label}</button>`;
-          })}
-        </div>`}
-      </div>`;
-    }
-
     // ── Shared content: header bar, messages area, input ──
-    var panelGlow = modelLoading || llmStatus === 'loading' || isDetecting;
+    var panelGlow = modelLoading || isDetecting;
 
     function clearChat() {
       setMsgs([_greeting]);
+      gateFrom.current = 1;
       try { localStorage.removeItem(_chatStorageKey); } catch(e) {}
-      setReplyTo && setReplyTo(null);
       nlFeedbackRef.current = null;
       clashCtxRef.current = null;
     }
@@ -48431,64 +48208,27 @@ function startApp() {
               transition:'opacity .15s, color .15s'
             }}>${copiedIdx===i?'✓':'⎘'}</button>`}
         </div>
-        ${!isUser && m.text && renderAIFeedback(i, m.text)}
       </div>`;
     }
-    var _chatTurnCount = 0;
-    for (var _mci = 0; _mci < msgs.length; _mci++) {
-      var _mm = msgs[_mci];
-      if (_mm && _mm.role === 'user') _chatTurnCount++;
-    }
-    var nlHeaderBar = html`<div style=${{
-      display:'flex', alignItems:'center', padding:'var(--space-2) var(--space-3)',
-      borderBottom:'1px solid '+borderCol, gap:'var(--space-2)', flexShrink:0
-    }}>
-      ${llmStatus === 'loading' && html`<span style=${{fontSize:'var(--text-2xs)', color:'var(--accent)', display:'flex', alignItems:'center', gap:'var(--space-1)'}}>
-        <span class="spin" style=${{display:'inline-block', width:'.55rem', height:'.55rem', borderRadius:'50%', border:'1.5px solid var(--accent-bg)', borderTopColor:'var(--accent)'}}></span>
-        AI loading...
-      </span>`}
-      ${llmStatus === 'ready' && backendLabel && html`<span style=${{fontSize:'var(--text-2xs)', color:backendColor, display:'flex', alignItems:'center', gap:'var(--space-1)'}}>
-        <span style=${{width:'.4rem', height:'.4rem', borderRadius:'50%', background:backendColor, display:'inline-block'}}></span>
-        ${backendLabel}
-      </span>`}
-      ${llmStatus === 'idle' && html`<span style=${{fontSize:'var(--text-2xs)', color:mutedCol, display:'flex', alignItems:'center', gap:'var(--space-1)'}}>
-        <span style=${{width:'.4rem', height:'.4rem', borderRadius:'50%', background:mutedCol, display:'inline-block', opacity:.5}}></span>
-        AI not loaded
-      </span>`}
-      ${llmStatus === 'error' && html`<span style=${{fontSize:'var(--text-2xs)', color:'#f87171', display:'flex', alignItems:'center', gap:'var(--space-1)'}}>
-        <span style=${{width:'.4rem', height:'.4rem', borderRadius:'50%', background:'#f87171', display:'inline-block'}}></span>
-        AI error
-      </span>`}
-      ${_chatTurnCount > 0 && html`<span style=${{fontSize:'var(--text-2xs)', color:mutedCol, opacity:0.7}}>${_chatTurnCount} turn${_chatTurnCount===1?'':'s'}</span>`}
-      <div style=${{flex:1}}></div>
-      ${!isDocked && html`<button onClick=${function(){ setOpen(false); }} style=${{
-        background:'none', border:'none', cursor:'pointer',
-        color:mutedCol, fontSize:'var(--text-xl)', lineHeight:1, padding:'0 2px'
-      }}>×</button>`}
-    </div>`;
-
-    // ── Status banner when no messages ──
-    var statusBanner = msgs.length === 0 ? html`<div style=${{
-      padding:'var(--space-2) var(--space-3)', fontSize:'var(--text-xs)', color:mutedCol, lineHeight:'var(--leading-relaxed)',
-      background:'var(--bg-secondary)', borderRadius:'var(--radius-md)', margin:'0 0 var(--space-1)'
-    }}>
-      ${llmStatus === 'ready' && backendLabel ? html`<span>Ready — using <strong style=${{color:backendColor}}>${backendLabel}</strong>${_cc_t('nl.describeWhatYouWant','. Describe what you want in plain English.')}</span>`
-        : llmStatus === 'loading' ? html`<span>${_cc_t('nl.connectingToAiServer','Connecting to AI server...')}</span>`
-        : llmStatus === 'error' ? html`<span style=${{color:'#f87171'}}>${_cc_t('nl.aiServerUnavailableBasic','AI server unavailable. Basic commands still work via text matching.')}</span>`
-        : html`<span>${_cc_t('nl.checkingAiServerYou','Checking AI server... You can still use suggestion chips below.')}</span>`}
-    </div>` : null;
-
-    // ── Docked mode: render inline as side panel content ──
-    if (isDocked) {
-      return html`<div style=${{display:'flex',flexDirection:'column',flex:1,overflow:'hidden'}}>
-        ${nlHeaderBar}
-        <div style=${{
-          overflowY:'auto', padding:'var(--space-3) var(--space-3)',
-          display:'flex', flexDirection:'column', gap:'var(--space-2)',
-          flex:1, minHeight:0
-        }}>
-        ${statusBanner}
-        ${msgs.map(renderChatMessage)}
+    var shown = chatReady ? msgs : msgs.slice(gateFrom.current);
+    var _chatTurnCount = shown.filter(function(m){ return m.role === 'user'; }).length;
+    var body = html`<${React.Fragment}>
+      ${(chatReady || !isDocked) && html`<div style=${{
+        display:'flex', alignItems:'center', padding:'var(--space-2) var(--space-3)',
+        borderBottom:'1px solid var(--border)', gap:'var(--space-2)', flexShrink:0, fontSize:'var(--text-xs)', color:'var(--text-secondary)'
+      }}>
+        ${chatReady && html`<span data-cc-status="1" style=${{width:6, height:6, borderRadius:'50%', background:'var(--color-success)'}}></span>
+          <span>${(sb.llmConfig || {}).model || _cc_t('ai.connected','Your AI is connected')}</span>`}
+        <div style=${{flex:1}}></div>
+        ${chatReady && html`<button onClick=${function(){ _ccOpenAiSettings(d); }} style=${{...S_BTN, padding:'var(--space-1) var(--space-2)', fontSize:'var(--text-xs)'}}>${_cc_t('ai.settings','AI settings')}</button>`}
+        ${!isDocked && html`<button aria-label=${_cc_t('common.close','Close')} onClick=${function(){ setOpen(false); }} style=${{
+          background:'none', border:'none', cursor:'pointer', color:mutedCol, fontSize:'var(--text-xl)', lineHeight:1, padding:'0 2px'}}>×</button>`}
+      </div>`}
+      <div style=${Object.assign({
+        overflowY:'auto', padding:'var(--space-3)', display:'flex', flexDirection:'column', gap:'var(--space-2)'
+      }, isDocked ? {flex:1, minHeight:0} : {maxHeight:panelH, minHeight:80})}>
+        ${!chatReady && html`<${AiConnect} s=${s} d=${d} />`}
+        ${shown.map(renderChatMessage)}
         ${loading && html`<div style=${{display:'flex'}}>
           <div style=${{
             padding:'var(--space-2) var(--space-3)', borderRadius:'var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-xs)',
@@ -48504,38 +48244,10 @@ function startApp() {
             </span>
           </div>
         </div>`}
-        ${!loading && msgs.length <= 2 && function(){
-          var suggestions = [];
-          var hasModels = s.models && s.models.length > 0;
-          var hasClashes = s.clashes && s.clashes.length > 0;
-          var hasClassified = hasClashes && s.clashes.some(function(c){return c.aiSeverity;});
-          if (!hasModels) {
-            suggestions = ['Load an IFC file', 'Start tour', 'What can you do?'];
-          } else if (!hasClashes) {
-            var names = s.models.map(function(m){return m.name||'model';});
-            if (names.length >= 2) suggestions.push('Check '+names[0]+' vs '+names[1]);
-            else suggestions.push('Run clash detection');
-            suggestions = suggestions.concat(['Find near misses', 'Show duplicates']);
-          } else if (hasClassified) {
-            suggestions = ['Group by severity', 'Show only critical', 'Worst floor', 'Export BCF'];
-          } else {
-            suggestions = ['Group by type', 'Show hard clashes', 'Export BCF', 'Summary'];
-          }
-          return html`<div style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)',marginTop:'var(--space-1)'}}>
-            ${suggestions.map(function(sug){return html`<div key=${sug} onClick=${function(){
-              send(sug);
-            }} style=${{
-              background:'none', border:'none',
-              color:'var(--text-muted)', padding:'var(--space-1) var(--space-2)',
-              fontSize:'var(--text-sm)', cursor:'pointer', fontFamily:'inherit',
-              borderLeft:'2px solid transparent',
-              transition:'color .15s, border-color .15s'
-            }}
-            onMouseEnter=${function(e){e.currentTarget.style.color='var(--accent)';e.currentTarget.style.borderLeftColor='var(--accent)';}}
-            onMouseLeave=${function(e){e.currentTarget.style.color='var(--text-muted)';e.currentTarget.style.borderLeftColor='transparent';}}
-            >${sug}</div>`})}
-          </div>`;
-        }()}
+        ${chatReady && !loading && msgs.length <= 2 && html`<div style=${{display:'flex',flexDirection:'column',alignItems:'flex-start',gap:'var(--space-1)'}}>
+          ${[_cc_t('ai.try1','What stands out in these models?'),_cc_t('ai.try2','Run the clash check and tell me what to fix first'),_cc_t('ai.try3','Walk me to the worst clash and measure the overlap')].map(function(q){
+            return html`<button key=${q} onClick=${function(){ send(q); }} style=${{...S_BTN,padding:'var(--space-1) var(--space-2)',fontSize:'var(--text-sm)',textAlign:'left'}}>${q}</button>`; })}
+        </div>`}
         ${_chatTurnCount > 0 && html`<div style=${{display:'flex',justifyContent:'center',paddingBottom:'var(--space-1)'}}>
           <button onClick=${clearChat}
             title=${_cc_t('nl.clearChatHistory','Clear chat history')} aria-label=${_cc_t('nl.clearChatHistory','Clear chat history')}
@@ -48590,25 +48302,14 @@ function startApp() {
         <button onClick=${function(){cancelDetection()}}
           style=${{...S_BTN,padding:'var(--space-1) var(--space-2)',background:'#dc2626',color:'#fff',fontSize:'var(--text-xs)',fontWeight:600,borderRadius:'var(--radius-sm)',flexShrink:0}}>
           ${_cc_t('common.stop','Stop')}</button>
-      </div>` : html`<div style=${{
-        padding:'var(--space-2) var(--space-3)', borderTop:'1px solid '+borderCol,
-        display:'flex', flexDirection:'column', gap:'var(--space-1)', flexShrink:0
-      }}>
-        ${replyTo && html`<div style=${{
-          display:'flex', alignItems:'center', gap:'var(--space-1)', padding:'var(--space-1) var(--space-2)',
-          background:'var(--bg-secondary)', borderRadius:'var(--radius-sm)', fontSize:'var(--text-xs)', color:mutedCol
-        }}>
-          <span style=${{opacity:0.6}}>↩</span>
-          <span style=${{flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>${replyTo.text.substring(0,80)}${replyTo.text.length>80?'…':''}</span>
-          <button onClick=${function(){setReplyTo(null);}} style=${{background:'none',border:'none',cursor:'pointer',color:mutedCol,fontSize:'var(--text-xs)',padding:'0 var(--space-1)'}}>×</button>
-        </div>`}
+      </div>` : chatReady && html`<div style=${{padding:'var(--space-2) var(--space-3)', borderTop:'1px solid '+borderCol, flexShrink:0}}>
         <div style=${{display:'flex', gap:'var(--space-2)', alignItems:'flex-end'}}>
         <textarea
           ref=${inputRef}
           value=${input}
           onInput=${function(e){ setInput(e.target.value); }}
           onKeyDown=${onKeyDown}
-          placeholder=${_cc_t('nl.inputPlaceholder','e.g. structural vs MEP with 50mm gap')}
+          placeholder=${_cc_t('ai.placeholder','Ask your AI anything')}
           rows=${isDocked ? '3' : '2'}
           style=${{
             flex:1, resize:'none', background:inputBg, border:'1px solid '+borderCol,
@@ -48625,127 +48326,19 @@ function startApp() {
         }}>${_cc_t('common.send','Send')}</button>
         </div>
       </div>`}
-    </div>`;
-    }
+    </${React.Fragment}>`;
 
-    // ── Floating mode (original overlay behavior) ──
-    var panelAnimation = 'none';
-    var panelBorderCol = panelGlow ? 'rgba(96,165,250,.5)' : borderCol;
+    // Docked: inline as side panel content. Otherwise a floating overlay.
+    if (isDocked) return html`<div style=${{display:'flex',flexDirection:'column',flex:1,overflow:'hidden'}}>${body}</div>`;
     return html`<div style=${{position:'fixed',inset:0,zIndex:'var(--z-palette)'}} onClick=${function(){setOpen(false);}}><div class="cc-nlpanel" onClick=${function(e){e.stopPropagation();}} style=${{
       position:'fixed', bottom:'1rem', left:'50%', transform:'translateX(-50%)',
       zIndex:'calc(var(--z-palette) + 1)', width:'min('+panelW+'px, calc(100% - 2rem))',
-      background:panelBg, border:'1px solid '+panelBorderCol,
+      background:panelBg, border:'1px solid '+(panelGlow ? 'var(--accent)' : borderCol),
       borderRadius:'var(--radius-lg)', boxShadow:'var(--shadow-lg)',
-      display:'flex', flexDirection:'column', overflow:'hidden',
-      animation:panelAnimation
+      display:'flex', flexDirection:'column', overflow:'hidden'
     }}>
-      <div onMouseDown=${function(e){onResizeStart(e,'n')}} style=${{
-        height:4, cursor:'ns-resize', flexShrink:0
-      }}></div>
-      ${nlHeaderBar}
-
-      <div style=${{
-        overflowY:'auto', padding:'var(--space-3) var(--space-3)',
-        display:'flex', flexDirection:'column', gap:'var(--space-2)',
-        maxHeight:panelH, minHeight:80
-      }}>
-        ${statusBanner}
-        ${msgs.map(renderChatMessage)}
-        ${loading && html`<div style=${{display:'flex'}}>
-          <div style=${{
-            padding:'var(--space-2) var(--space-3)', borderRadius:'var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-xs)',
-            background:aiBubbleBg, color:mutedCol, fontSize:'var(--text-base)',
-            display:'flex', alignItems:'center', gap:'var(--space-2)'
-          }}>
-            <span class="spin" style=${{display:'inline-block',width:'.7rem',height:'.7rem',borderRadius:'50%',border:'1.5px solid rgba(26,107,74,.25)',borderTopColor:'#1a6b4a',flexShrink:0}}></span>
-            <span style=${{color:'var(--accent-subtle)',fontStyle:'italic'}}>${_cc_t('nl.thinking2','Thinking')}</span>
-            <span style=${{display:'inline-flex',gap:'var(--space-1)'}}>
-              <span style=${{animation:'nlDots 1.4s ease-in-out infinite',color:'var(--accent-subtle)'}}>.</span>
-              <span style=${{animation:'nlDots 1.4s ease-in-out .2s infinite',color:'var(--accent-subtle)'}}>.</span>
-              <span style=${{animation:'nlDots 1.4s ease-in-out .4s infinite',color:'var(--accent-subtle)'}}>.</span>
-            </span>
-          </div>
-        </div>`}
-        ${_chatTurnCount > 0 && html`<div style=${{display:'flex',justifyContent:'center',paddingBottom:'var(--space-1)'}}>
-          <button onClick=${clearChat}
-            title=${_cc_t('nl.clearChatHistory','Clear chat history')} aria-label=${_cc_t('nl.clearChatHistory','Clear chat history')}
-            style=${{background:'none',border:'1px solid '+borderCol,cursor:'pointer',
-              color:mutedCol,fontSize:'var(--text-2xs)',lineHeight:1,padding:'var(--space-1) var(--space-3)',
-              borderRadius:'var(--radius-xl)',fontWeight:500,opacity:.7}}>${_cc_t('nl.clearChat','Clear chat')}</button>
-        </div>`}
-        <div ref=${bottomRef}></div>
-      </div>
-
-      ${modelLoading && !isDetecting && function(){
-        var _lp = _parseLoadPct(modelLoadMsg);
-        return html`<div style=${{
-          padding:'var(--space-1) var(--space-3)', borderTop:'1px solid '+borderCol,
-          background:_lp!=null ? 'linear-gradient(90deg, rgba(96,165,250,.18) '+_lp+'%, transparent '+_lp+'%)' : 'transparent',
-          display:'flex', alignItems:'center', gap:'var(--space-2)',
-          transition:'background .3s',
-          animation:'none'
-        }}>
-          <span class="spin" style=${{display:'inline-block',width:'.6rem',height:'.6rem',borderRadius:'50%',border:'1.4px solid rgba(26,107,74,.25)',borderTopColor:'#1a6b4a',flexShrink:0}}></span>
-          <span style=${{fontSize:'var(--text-xs)',color:'var(--accent)',fontWeight:500,flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${modelLoadMsg || 'Model loading'}</span>
-          ${_lp!=null && html`<span style=${{fontSize:'var(--text-xs)',color:'var(--accent)',fontWeight:600,fontVariantNumeric:'tabular-nums',flexShrink:0}}>${_lp}%</span>`}
-        </div>`;
-      }()}
-      ${isDetecting ? html`<div style=${{
-        padding:'var(--space-2) var(--space-3)', borderTop:'1px solid '+borderCol,
-        display:'flex', alignItems:'center', gap:'var(--space-2)'
-      }}>
-        <div style=${{
-          flex:1, display:'flex', alignItems:'center', gap:'var(--space-2)',
-          background:detectPct>0 ? 'linear-gradient(90deg, rgba(26,107,74,.25) '+detectPct+'%, '+inputBg+' '+detectPct+'%)' : inputBg,
-          border:'1px solid var(--accent-subtle)',
-          borderRadius:'var(--radius-md)', padding:'var(--space-2) var(--space-3)',
-          transition:'background .3s'
-        }}>
-          <span class="spin" style=${{display:'inline-block',width:'.7rem',height:'.7rem',borderRadius:'50%',border:'1.5px solid rgba(26,107,74,.25)',borderTopColor:'var(--accent)',flexShrink:0}}></span>
-          <span style=${{fontSize:'var(--text-base)',color:'var(--accent)',fontWeight:500,display:'flex',flexDirection:'column',gap:'2px'}}>
-            <span>${(function(){
-              var p=detectPct, t=detectElapsed;
-              if(t>=240) return _cc_t('nl.status.movie','So… what movie are you watching?')+(p>0?' — '+p+'%':'')+'…';
-              if(t>=180) return _cc_t('nl.status.coffee','Still going… maybe grab a coffee')+(p>0?' — '+p+'%':'')+'…';
-              if(t>=120) return _cc_t('nl.status.bigOne','This is a big one, hang in there')+(p>0?' — '+p+'%':'')+'…';
-              var msg;
-              if(t<10) msg=_cc_t('nl.status.running','Running clash detection');
-              else if(t<30) msg=p<50?_cc_t('nl.status.running','Running clash detection'):p<93?_cc_t('nl.status.workingHard','Working hard'):_cc_t('nl.status.almostDone','Almost done');
-              else msg=p===0?_cc_t('nl.status.running','Running clash detection'):p<15?_cc_t('nl.status.running','Running clash detection'):p<30?_cc_t('nl.status.crunching','Crunching triangles'):p<45?_cc_t('nl.status.workingHard','Working hard'):p<60?_cc_t('nl.status.fastAsICan','Running as fast as I can'):p<75?_cc_t('nl.status.almostHalfway','Almost halfway… just kidding, past it'):p<85?_cc_t('nl.status.somany','So many clashes to check'):p<93?_cc_t('nl.status.wrappingUp','Wrapping things up'):_cc_t('nl.status.finalStretch','Final stretch');
-              return msg+(p>0?' — '+p+'%':'')+'…';
-            }())}</span>
-            ${detectPhase && html`<span style=${{fontSize:'var(--text-2xs)',color:'var(--accent-subtle)',opacity:0.85,fontWeight:400,fontStyle:'italic'}}>${detectPhase}</span>`}
-          </span>
-        </div>
-        <button onClick=${function(){cancelDetection()}}
-          style=${{...S_BTN,padding:'var(--space-1) var(--space-2)',background:'#dc2626',color:'#fff',fontSize:'var(--text-xs)',fontWeight:600,borderRadius:'var(--radius-sm)',flexShrink:0}}>
-          ${_cc_t('common.stop','Stop')}</button>
-      </div>` : html`<div style=${{
-        padding:'var(--space-2) var(--space-3)', borderTop:'1px solid '+borderCol,
-        display:'flex', gap:'var(--space-2)', alignItems:'flex-end'
-      }}>
-        <textarea
-          ref=${inputRef}
-          value=${input}
-          onInput=${function(e){ setInput(e.target.value); }}
-          onKeyDown=${onKeyDown}
-          placeholder=${_cc_t('nl.inputPlaceholder','e.g. structural vs MEP with 50mm gap')}
-          rows="2"
-          style=${{
-            flex:1, resize:'none', background:inputBg, border:'1px solid '+borderCol,
-            borderRadius:'var(--radius-md)', padding:'var(--space-2) var(--space-2)', color:textCol,
-            fontSize:'var(--text-base)', lineHeight:'var(--leading-base)', outline:'none', fontFamily:'inherit',
-            transition:'border-color .15s'
-          }}
-        ></textarea>
-        <button onClick=${send} disabled=${!input.trim()||loading} style=${{
-          background:'var(--accent)', color:'var(--accent-contrast)', border:'none', borderRadius:'var(--radius-md)',
-          padding:'var(--space-2) var(--space-3)', cursor:'pointer', fontSize:'var(--text-base)', fontWeight:500,
-          opacity:(!input.trim()||loading)?0.45:1, alignSelf:'flex-end',
-          transition:'opacity .15s'
-        }}>${_cc_t('common.send','Send')}</button>
-        </div>
-      </div>`}
+      <div onMouseDown=${function(e){onResizeStart(e,'n')}} style=${{height:4, cursor:'ns-resize', flexShrink:0}}></div>
+      ${body}
     </div></div>`;
   }
 
@@ -49728,19 +49321,7 @@ function startApp() {
             ${addon.alwaysOn || (id==='pwa' && active && window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
               ? html`<span style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)'}}>${addon.alwaysOn ? _cc_t('addons.builtInAlwaysOn','Built in · always on') : _cc_t('addons.alwaysOn','Always on')}</span>`
               : addonBtn(active?_cc_t('addons.disable','Disable'):_cc_t('addons.enable','Enable'), function(){
-                  if (active) { window._ccDeactivateAddon(id); }
-                  else {
-                    // Lazy integrations (Smart Bridge, OpenAEC) activate async —
-                    // read the def AFTER activation settles or onEnable (which
-                    // kicks off download/connect flows) is silently skipped.
-                    var _fireOnEnable = function(){
-                      var _def = window._ccGetAddons && window._ccGetAddons()[id];
-                      if (_def && !_def.lazy && _def.onEnable) try { _def.onEnable(d); } catch(_e) { console.warn('[Addon] onEnable error:', id, _e); }
-                    };
-                    var _p = window._ccActivateAddon(id);
-                    if (_p && typeof _p.then === 'function') _p.then(function(_ok){ if (_ok) _fireOnEnable(); });
-                    else _fireOnEnable();
-                  }
+                  if (active) window._ccDeactivateAddon(id); else _ccEnableAddon(id, d);
                 }, active ? 'outline' : 'primary')}
           </div>
 
@@ -50006,7 +49587,7 @@ function startApp() {
           borderRight:'none', borderRadius:'var(--radius-md) 0 0 var(--radius-md)', padding:'var(--space-2) var(--space-1)',
           cursor:'pointer', color:'var(--text-secondary)', fontSize:'var(--text-xs)',
           writingMode:'vertical-rl', boxShadow:'var(--shadow-md)'
-        }}>${drawerEl ? _cc_t('aiChat.tabDetails','Details') : _cc_t('aiChat.tabAskAi','Ask AI')}</button>`;
+        }}>${drawerEl ? _cc_t('aiChat.tabDetails','Details') : _ccAiLabel(s)}</button>`;
     }
 
     // ── Measurements tab content — full management surface (T2.4) ──
@@ -50701,7 +50282,7 @@ function startApp() {
       <div style=${{display:'flex',alignItems:'center',borderBottom:'1px solid var(--border-subtle)',flexShrink:0,height:40,gap:0,paddingLeft:'var(--space-3)'}}>
         <div role="tablist" aria-label=${_cc_t('aiChat.tabsAria','Panel sections')} style=${{display:'flex',alignItems:'stretch',height:'100%'}}>
         ${(drawerTab==='models' ? ['models','details','ai'] : ['details','ai']).map(function(tab){
-          var labels={models:_cc_t('panel.models.title','Models'),details:_cc_t('aiChat.tabDetails','Details'),ai:_cc_t('aiChat.tabAskAi','Ask AI')};
+          var labels={models:_cc_t('panel.models.title','Models'),details:_cc_t('aiChat.tabDetails','Details'),ai:_ccAiLabel(s)};
           var isActive=drawerTab===tab||( tab==='details' && drawerTab==='measure');
           // DESIGN.md Tabs: the active tab is the accent underline + primary
           // text, nothing else (no dot / glyph in front of the label).
@@ -51090,6 +50671,20 @@ function startApp() {
               onMouseLeave=${function(e){ e.currentTarget.style.color='var(--ink-primary)'; }}>
               <span>${_cc_t('welcome.liveLinkRevit','Live link to Revit…')}</span>
               <span style=${{color:'var(--ink-faint)',fontSize:'var(--text-xs)'}}>${_cc_t('welcome.connectorWebsocketSync','Connector · WebSocket sync')}</span>
+            </button>
+
+            <button data-cc-ai-landing onClick=${function(){ if(window._ccOpenAIPanel) window._ccOpenAIPanel(); }}
+              style=${{
+                display:'flex',alignItems:'center',justifyContent:'space-between',gap:'var(--space-4)',
+                padding:'var(--space-3) 0',background:'none',border:'none',
+                borderBottom:'1px solid var(--hairline)',
+                cursor:'pointer',textAlign:'left',width:'100%',
+                fontFamily:'var(--font-body)',color:'var(--ink-primary)',fontSize:'var(--text-md)'
+              }}
+              onMouseEnter=${function(e){ e.currentTarget.style.color='var(--ink-accent)'; }}
+              onMouseLeave=${function(e){ e.currentTarget.style.color='var(--ink-primary)'; }}>
+              <span>${_cc_t('ai.landing','Connect your own AI…')}</span>
+              <span style=${{color:'var(--ink-faint)',fontSize:'var(--text-xs)'}}>${_cc_t('ai.landingSub','Claude · ChatGPT · local model')}</span>
             </button>
 
           </div>
@@ -52359,8 +51954,21 @@ function startApp() {
           onClick:function(){ if(window._ccToggleModelsPanel) window._ccToggleModelsPanel(); }})}
         ${div()}
 
-        <!-- Command palette opener — Cmd/Ctrl + K. Replaces the prior
-             dedicated Ask AI button: AI is now one command among many. -->
+        <!-- Your own AI: connect it, or talk to it once it is connected -->
+        <button data-cc-ai-button onClick=${function(){ if(window._ccOpenAIPanel) window._ccOpenAIPanel(); }}
+          title=${_ccAiLabel(s)}
+          style=${{
+            display:'inline-flex',flexShrink:0,alignItems:'center',gap:'var(--space-2)',height:36,padding:'0 var(--space-3)',whiteSpace:'nowrap',
+            background:(s.smartBridge||{}).connected?'none':'var(--accent)',color:(s.smartBridge||{}).connected?'var(--ink-primary)':'var(--accent-contrast)',
+            border:'1px solid '+((s.smartBridge||{}).connected?'var(--hairline-strong)':'var(--accent)'),borderRadius:'var(--radius-sm)',cursor:'pointer',
+            fontFamily:'var(--font-body)',fontSize:'var(--text-xs)',fontWeight:'var(--weight-semibold)',marginRight:'var(--space-2)'
+          }}>
+          ${(s.smartBridge||{}).connected
+            ? html`<span data-cc-status="1" style=${{width:6,height:6,borderRadius:'50%',background:'var(--color-success)'}}></span>`
+            : html`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/></svg>`}
+          ${_ccAiLabel(s)}
+        </button>
+        <!-- Command palette opener — Cmd/Ctrl + K -->
         <button onClick=${function(){ if(window._ccOpenCmdK) window._ccOpenCmdK(); }}
           title=${_cc_t('toolbar.searchEveryCommand','Search every command — and ask the assistant (Cmd/Ctrl+K)')}
           aria-label=${_cc_t('cmdk.openPaletteAria','Open command palette')}
@@ -52596,7 +52204,7 @@ function startApp() {
       ${navBtn('clashes','<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>',_cc_t('toolbar.conflicts','Clashes'),clashN)}
       ${navBtn('issues','<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',_cc_t('toolbar.issues','Issues'),issueN)}
       ${navBtn('navigator','<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',_cc_t('toolbar.navigator','Navigator'),0)}
-      ${navBtn('ai','<path d="M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12z"/>',_cc_t('mobileNav.askAI','Ask AI'),0)}
+      ${navBtn('ai','<path d="M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.5A8 8 0 1 1 21 12z"/>',_ccAiLabel(s),0)}
     </nav>`;
   }
 
@@ -54139,6 +53747,12 @@ function startApp() {
       }
     }, 80);
   })();
+  // ?connect=ai — link to the Smart Bridge already running on this computer
+  // (how the bridge opens the app without a window, bridge-headless.js).
+  if (/[?&]connect=ai\b/.test(location.search)) {
+    try { localStorage.setItem('cc_smart_bridge', '1'); } catch (e) {}
+    var _aiIv = setInterval(function(){ if (window._ccDispatch) { clearInterval(_aiIv); window._ccActivateAddon('smart-bridge'); } }, 100);
+  }
   // Kiosk URL (?present=1) — auto-enter presentation mode after boot.
   if (/[?&]present=1/.test(location.search)) {
     var _kioskTries = 0;

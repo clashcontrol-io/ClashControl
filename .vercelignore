@@ -43,6 +43,8 @@ mcp-server.js
 smart-bridge-server.js
 bridge-audit.js
 bridge-governance.js
+bridge-security.js
+bridge-headless.js
 bridge-update.js
 bridge-version.json
 

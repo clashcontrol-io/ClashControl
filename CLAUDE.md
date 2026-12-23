@@ -147,7 +147,7 @@ addons/wasm-engine.js       — Rust WASM clash accelerator (mesh_intersect / me
 locales/                    — Community-contributed UI translation packs (JSON only, no code). loader.js fetches manifest.json + registers packs via _cc_t(); see locales/README.md
 regulations/                — Country packs (JSON only, no code, each requires source citations): building-code thresholds, national data standards, CRS / 3D-tiles presets, name words, classification tables. loader.js registers every pack as data; see regulations/README.md
 api/health.js               — Health check: AI + DB status
-api/nl.js                   — NL proxy: Groq-only (OpenAI tool-calling). Basic tier; clash-solving nudges to the Connector
+api/nl.js                   — NL proxy (Groq), only for clients older than §21.71
 api/training.js             — Training data ingestion (replaces Google Forms)
 api/project.js              — Shared project (project key, no login): append-only change log (`shared_changes`), cursor pull, lazy migration of old rows (INTERNALS §21.56)
 api/title.js                — AI clash title generation (batch, Gemma 4)
@@ -179,6 +179,7 @@ viewer-pick-index.js        — Non-addon core module: scene pick index (`window
 viewer-gizmo-core.js        — Non-addon core module: viewer gizmos (`window._ccViewerGizmo`) — screen-constant handle sizing (`pxScale`, persp + ortho), DESIGN.md token colours with idle/hover/active states (repainted on theme change), handle builders (tab / corner arc / arrow) and the section outline (model box ∩ plane) for the section plane, section box and floor-plan cut arrow
 occlusion-core.js           — Non-addon core module: conservative CPU occlusion buffer + per-device verdict helpers (`occlusionCulling` flag: culls only after the device passes an offscreen culled-vs-unculled pixel check; never runs during detection)
 analytics-consent.js        — Non-addon core module: consent-gated analytics, loaded by every SEO landing page too
+bridge-headless.js           — Runs the app without a window for an AI: invisible Chrome/Edge + one-time file hand-over (`--headless`)
 mcp-server.js                — MCP server (stdio) implementing Model Context Protocol for Claude Desktop/Code — distributed via GitHub Releases, not served from clashcontrol.io
 smart-bridge-server.js      — Standalone Smart Bridge binary source — REST/WS bridge that `addons/smart-bridge.js` connects to; distributed via GitHub Releases
 bridge-audit.js, bridge-governance.js, bridge-security.js, bridge-update.js, bridge-version.json — Smart Bridge binary build/update/governance/access-control tooling (`bridge-security.js`: exact Origin allow-list, loopback Host, PNA, pairing tokens — the same policy the Engine and Revit Connector enforce; browser side: `_ccRuntime.createBridgePairing` in `cc-runtime.js`)
@@ -242,7 +243,7 @@ The app is deployed at `www.clashcontrol.io` on Vercel. The backend consists of 
 
 ### API Endpoints
 - `GET /api/health` — Returns `{ ai: bool, db: bool, model: string }`
-- `POST /api/nl` — NL command proxy. Body: `{ command, context, replyContext }`. Returns `{ intent, ...params }`
+- `POST /api/nl` — NL command proxy (only old clients still call it). Body: `{ command, context, replyContext }`. Returns `{ intent, ...params }`
 - `POST /api/training` — Training data. Requires `X-CC-Consent: true` header. Types: `nl_command`, `clash_feedback`, `detection_run`
 - `POST /api/project` — Create shared project. Returns `{ id, name }`
 - `GET /api/project?id=KEY&v=2&after=CURSOR[&limit=n]` — Change records after the cursor: `{ v, project, changes, names, cursor, more }` (without `v`: read-only legacy `issues` view for old clients)
@@ -251,11 +252,12 @@ The app is deployed at `www.clashcontrol.io` on Vercel. The backend consists of 
 - `POST /api/triage` — AI clash triage for a cluster. Body: cluster context packet. Returns `{ title, severity, explanation, resolution_options[] }`
 - `GET /api/tile?z=&x=&y=` — Map-tile proxy for the geoplace basemap (MapTiler satellite when `MAPTILER_KEY` is set, else OpenStreetMap)
 
-### NL Command Flow (tiered AI)
-**Basic = Groq (server-side); more = your own LLM via the one-click Connector.**
-1. Client sends command to `/api/nl` → **Groq** (OpenAI-compatible `tool_calls` over the tool declarations). Default `llama-3.3-70b-versatile` (`GROQ_MODEL` overridable). Returns structured `{ intent, _model, _fallback, ...params }` — no fragile JSON parsing. Gemma was dropped (unreliable free-tier quota).
-2. The built-in assistant is intentionally **basic**. When a command asks to *resolve/fix a clash* (resolution verb + clash noun), the client routes to the user's **own LLM via the Smart Bridge Connector** (`http://127.0.0.1:19803/chat`) when connected, otherwise shows a one-click-connect **nudge** — the bring-your-own-LLM / future paid tier.
-3. If Groq is over quota/down, the client uses the connected own-LLM (if any), then falls back to built-in offline regex commands. The over-quota message points to the one-click Connector.
+### AI: the user's own, over MCP (docs/INTERNALS.md §21.71)
+ClashControl has no built-in assistant. The user connects their own AI (Claude, ChatGPT, a local model) through the Smart Bridge; the "Connect AI" button and the AI panel (`AiConnect`, `NLCommandPanel`) start that.
+- **Every function is a command.** An AI gets two entries, `list_commands` and `run_command`. The registry is `_COMMANDS` in `addons/smart-bridge.js` plus the command palette (`_ccBuildCommands`). Never add a separate MCP tool; a new palette command or button is reachable at once.
+- A command with arguments = `handlers.<name>` + an entry in `_COMMANDS` + a tier in `bridge-governance.js` (`tests/ai-tools.test.js`). It must dispatch actions the reducer knows.
+- `mcp-server.js --mcp --headless` runs the app without a window (`bridge-headless.js`).
+- The fixed offline commands (regex parser, `processNLCommand`) still work from the palette. `/api/nl` stays only for old clients.
 
 ### Shared Issues
 - No login required. Uses shareable project keys (e.g., `MEP-abc123`) — anyone with the key or share link has full read **and edit** access; there's no read-only sharing or per-person permissions (the UI now says this explicitly, see the Quick Share panel copy)

@@ -194,7 +194,7 @@ try {
   if (!(await page.getByText('Auto fly-to on click').isVisible())) fail('General settings tab did not show Viewer content by default');
   const settingsMarkers = {
     'Measurement': 'Display units', 'Walk mode': 'Eye height', 'Privacy & Data': 'Anonymous data sharing',
-    'Shared Project': 'Your name', 'AI': 'AI Status', 'Issues': 'Default Priority', 'Advanced': 'Type-Pair Tolerances',
+    'Shared Project': 'Your name', 'AI': 'Connect your own AI', 'Issues': 'Default Priority', 'Advanced': 'Type-Pair Tolerances',
   };
   for (const [tab, marker] of Object.entries(settingsMarkers)) {
     await tabRail.getByRole('tab', { name: tab, exact: true }).click();
