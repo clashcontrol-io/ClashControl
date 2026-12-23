@@ -174,9 +174,9 @@
       return out;
     }
     // Model check: `item` is a whole set / table / takeoff; a decision is
-    // {d, val, pl} in `d` and its remark in `note`.
+    // {d, val, sg, pl} in `d` and its remark in `note`.
     function plain(x) { if (!x) return null; var o = clone(x); delete o._sharedConflict; return o; }
-    function verdict(x) { return x && x.d ? { d: x.d, val: x.val == null ? null : x.val, pl: x.pl || '' } : null; }
+    function verdict(x) { return x && x.d ? { d: x.d, val: x.val == null ? null : x.val, sg: x.sg || '', pl: x.pl || '' } : null; }
     // Calls put(key, field, value, before) for what differs between two `checks`.
     function checksDiff(a, b, put) {
       CHECK_LISTS.forEach(function(l) {
@@ -265,7 +265,7 @@
         var ck = prev.checks || {}, after = Object.assign({}, ck, a.v);
         if (t === 'DECIDE_CHECKS') {
           after = Object.assign({}, ck, { decisions: Object.assign({}, ck.decisions) });
-          (a.v || []).forEach(function(x) { if (a.dec) after.decisions[x.k] = Object.assign({ val: x.val, pl: x.pl }, a.dec); else delete after.decisions[x.k]; });
+          (a.v || []).forEach(function(x) { if (x.to) after.decisions[x.k] = x.to; else delete after.decisions[x.k]; });
         }
         hold = true;
         try {

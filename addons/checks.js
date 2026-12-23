@@ -40,6 +40,12 @@
     var n = parseFloat(t), u = UNIT[String(m[2] || '').replace('²', '2').replace('³', '3')];
     return isNaN(n) ? null : u ? n * u : n;
   }
+  /** @param {any} v */
+  function hasUnit(v) { return typeof v !== 'number' && /\d\s*[cdm]?m[23²³]?\s*$/i.test(str(v) || ''); }
+  // The number to compare `have` with. A file that does not say what its number
+  // measures (`si` false) is read in the unit the limit is written in.
+  /** @param {any} have @param {any} want @param {boolean} [si] */
+  function limit(have, want, si) { return !si && hasUnit(want) && !hasUnit(have) ? num(String(want).replace(/[a-zA-Z²³].*$/, '')) : num(want); }
 
   // Which of an element's quantities answers "area", "volume", …: the net
   // value first. Names are the IFC standard's; any other name the file marks
@@ -75,8 +81,11 @@
     return n * unitOf(m, (q && q[name]) || kindByName(name));
   }
 
+  // IfcDoorStandardCase and the like are doors.
+  /** @param {any} p */
+  function typeOf(p) { return String((p && p.ifcType) || '').replace(/(Standard|Elemented)Case$/i, ''); }
   var ATTR = {
-    type: function(p) { return p.ifcType; }, predef: function(p) { return p.predefinedType || (p.typeObject && p.typeObject.predef); },
+    type: typeOf, predef: function(p) { return p.predefinedType || (p.typeObject && p.typeObject.predef); },
     name: function(p) { return p.name; }, longName: function(p) { return p.longName; }, desc: function(p) { return p.description; },
     typeName: function(p) { return (p.typeObject && p.typeObject.name) || p.objectType; }, objectType: function(p) { return p.objectType; },
     storey: function(p) { return p.storey; }, material: function(p) { return p.material; }, guid: function(p) { return p.globalId; },
@@ -95,8 +104,9 @@
   function lower(s) { return String(s).toLowerCase(); }
 
   // The value of a key on an element. Text, or a number in SI for '#…' and
-  // for quantities. `why` (optional) gets .measured = true when the number
-  // was measured from the shape because the file states none.
+  // for quantities and properties the file marks as a length, area or volume.
+  // `why` (optional) gets .measured = true when the number was measured from
+  // the shape because the file states none, and .si = true for metres.
   /** @param {any} ctx @param {any} it @param {string} key @param {any} [why] @returns {any} */
   function value(ctx, it, key, why) {
     var p = it.el.props || {}, c = key.charAt(0);
@@ -111,6 +121,7 @@
     }
     if (c === '#') {
       var w = key.slice(1), q = p.quantities || {}, names = BEST[w], k, i, n;
+      if (why) why.si = true;
       if (w === 'count') return 1;
       if (!names) return null;
       if (w === 'width' && p.overallWidth) return p.overallWidth;
@@ -118,7 +129,7 @@
       var byLow = {}; for (k in q) byLow[lower(k)] = k;
       for (i = 0; i < names.length; i++) if (byLow[names[i]] && (n = quantitySI(it.m, byLow[names[i]], q[byLow[names[i]]])) != null && n > 0) return n;
       var kinds = (it.m.stats && it.m.stats.units && it.m.stats.units.q) || {};
-      if (w === 'area' || w === 'volume' || w === 'weight') for (k in q) if (kinds[k] === KIND[w] && (n = quantitySI(it.m, k, q[k])) != null && n > 0) return n;
+      if (w === 'area' || w === 'volume' || w === 'weight') for (k in q) if (kinds[k] === KIND[w] && !/cross|section|footprint|opening|hole|doorsnede|sparing/i.test(k) && (n = quantitySI(it.m, k, q[k])) != null && n > 0) return n;
       var g = w === 'weight' || w === 'perimeter' ? null : measure(ctx, it);
       if (!g || !(g[w] > 0)) return null;
       if (why) why.measured = true;
@@ -126,15 +137,30 @@
     }
     var d = key.indexOf('.'), set = d > 0 && d < key.length - 1 ? lower(key.slice(0, d)) : null, name = lower(set ? key.slice(d + 1) : key), out = null;
     if (p.quantities && (!set || /^(qto_|basequantities$)/.test(set))) for (var qk in p.quantities) if (lower(qk) === name) { var qv = quantitySI(it.m, qk, p.quantities[qk]); if (qv != null) out = qv; }
-    if (out != null) return out;
+    if (out != null) { if (why) why.si = true; return out; }
     var ps = p.psets || {};
-    for (var sn in ps) if (!set || lower(sn) === set) for (var pk in ps[sn]) if (lower(pk) === name) { var v = str(ps[sn][pk]); if (v != null) out = v; }
+    for (var sn in ps) if (!set || lower(sn) === set) for (var pk in ps[sn]) if (lower(pk) === name) {
+      var raw = ps[sn][pk], v = str(raw), kd = p.pk && p.pk[sn + '.' + pk], pn = kd ? num(raw) : null;
+      if (v == null) continue;
+      if (why) why.si = pn != null;
+      out = pn != null ? pn * unitOf(it.m, kd) : typeof raw === 'number' ? raw : v;
+    }
     return out;
   }
   /** What a numeric key measures: 'l' | 'a' | 'v' | 'w' | 'n' | null. @param {any} ctx @param {string} key */
   function keyKind(ctx, key) {
     if (key.charAt(0) === '#') return key === '#count' ? 'n' : KIND[key.slice(1)] || null;
-    if (key.charAt(0) === '@' || !/^(qto_|basequantities\.)/i.test(key)) return null;
+    if (key.charAt(0) === '@') return null;
+    if (!/^(qto_|basequantities\.)/i.test(key)) {
+      if (ctx.kinds === undefined) {
+        ctx.kinds = {};
+        ctx.models.forEach(function(/** @type {any} */ m) {
+          var e = (m.elements || []).find(function(/** @type {any} */ x) { return x.props && x.props.pk; });
+          if (e) for (var k in e.props.pk) { ctx.kinds[lower(k)] = ctx.kinds[lower(k.slice(k.indexOf('.') + 1))] = e.props.pk[k]; }
+        });
+      }
+      return ctx.kinds[lower(key)] || null;
+    }
     var name = key.slice(key.indexOf('.') + 1);
     for (var i = 0; i < ctx.models.length; i++) { var u = ctx.models[i].stats && ctx.models[i].stats.units; if (u && u.q && u.q[name]) return u.q[name]; }
     return kindByName(name);
@@ -167,39 +193,45 @@
     return (patMemo[pat] = function(v) { v = lower(v); for (var i = 0; i < tests.length; i++) if (tests[i](v)) return true; return false; });
   }
   var TRUE = { 'true': 1, '.t.': 1, 't': 1, '1': 1, 'yes': 1 }, FALSE = { 'false': 1, '.f.': 1, 'f': 1, '0': 1, 'no': 1 };
-  // "Same value": numbers with a small tolerance, the spellings of true and
-  // false, else text without capitals (wildcards in `want`).
-  /** @param {any} have @param {any} want */
-  function same(have, want) {
+  // "Same value": a number with a small tolerance, the spellings of true and
+  // false, else text without capitals (wildcards in `want`, ; = one of these).
+  // Text that looks like a number stays text: room 1.10 is not room 1.1.
+  /** @param {any} have @param {any} want @param {boolean} [si] */
+  function same(have, want, si) {
     var w = str(want);
     if (have == null || w == null) return false;
-    var h = lower(str(have)), l = lower(w);
-    if ((TRUE[l] && TRUE[h]) || (FALSE[l] && FALSE[h])) return true;
-    if (typeof have === 'number' || (/^[+\-]?[\d.,]+$/.test(h) && /^[+\-]?[\d.,]+$/.test(l))) {
-      var a = num(have), b = num(w);
-      if (a != null && b != null) return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
-    }
-    return matcher(w)(h);
+    var h = lower(str(have));
+    return w.split(';').some(function(one) {
+      var l = lower(one.trim());
+      if (!l) return false;
+      if ((TRUE[l] && TRUE[h]) || (FALSE[l] && FALSE[h])) return true;
+      if (typeof have === 'number' && !/[*?]/.test(l)) {
+        var b = limit(have, l, si);
+        return b != null && Math.abs(have - b) <= 1e-6 * Math.max(1, Math.abs(have), Math.abs(b));
+      }
+      return matcher(l)(h) || (/^[\d.,]+$/.test(l) && h.replace(/,/g, '.') === l.replace(/,/g, '.'));
+    });
   }
   // One condition {type?, key?, op, val}: `type` alone means "is of this type".
   /** @param {any} ctx @param {any} it @param {any} c */
   function test(ctx, it, c) {
-    if (c.type && !matcher(c.type)(String((it.el.props || {}).ifcType || ''))) return false;
+    if (c.type && !matcher(c.type)(typeOf(it.el.props)) && !matcher(c.type)(String((it.el.props || {}).ifcType || ''))) return false;
     if (!c.key) return !!c.type;
-    return passes(value(ctx, it, c.key), c.op, c.val);
+    var why = {};
+    return passes(value(ctx, it, c.key, why), c.op, c.val, /** @type {any} */ (why).si);
   }
-  /** @param {any} v @param {string} op @param {any} want */
-  function passes(v, op, want) {
+  /** @param {any} v @param {string} op @param {any} want @param {boolean} [si] */
+  function passes(v, op, want, si) {
     var a, b;
     switch (op) {
       case 'set': return v != null;
       case 'unset': return v == null;
-      case 'isnt': return v == null || !same(v, want);
+      case 'isnt': return v == null || !same(v, want, si);
       case 'has': return v != null && String(want || '').split(';').some(function(w) { w = lower(w.trim()); return !!w && lower(v).indexOf(w) >= 0; });
       case 'gte': case 'lte':
-        a = num(v); b = num(want);
+        a = num(v); b = limit(v, want, si);
         return a != null && b != null && (op === 'gte' ? a >= b - 1e-9 : a <= b + 1e-9);
-      default: return same(v, want);
+      default: return same(v, want, si);
     }
   }
   // A filter is read top to bottom: 'add' puts elements in, 'and' keeps only
@@ -261,7 +293,7 @@
   // Infinity}, discipline(el, m), storeys(m) → [{name, y}]}
   /** @param {any[]} models @param {any} env */
   function context(models, env) {
-    var ctx = { env: env || {}, models: models || [], items: /** @type {any[]} */ ([]), classes: /** @type {any} */ ({}), rooms: /** @type {any} */ (null), memo: {} };
+    var ctx = { env: env || {}, models: models || [], items: /** @type {any[]} */ ([]), classes: /** @type {any} */ ({}), rooms: /** @type {any} */ (null), kinds: /** @type {any} */ (undefined), skip: new Set() };
     ((env && env.classes) || []).forEach(function(/** @type {any} */ c) { ctx.classes[c.id] = c; });
     var o = env && env.geo && env.geo.origin ? env.geo.origin() : [0, 0, 0];
     ctx.origin = o;
@@ -303,52 +335,84 @@
 
   function trisOf(ctx, it) { return ctx.env.geo && it.b ? ctx.env.geo.tris(it.el) || [] : []; }
 
-  // Volume, face area, height, length and thickness from the triangles.
-  // The facing direction is the one most surface looks at (both sides count
-  // as one): a wall's side, a slab's top. Rooms and slabs: always the plan.
+  // Volume, face area, height, length and thickness from the triangles; null
+  // for what the shape does not answer for certain. The facing direction is
+  // the one most surface looks at (both sides count as one): a wall's side, a
+  // slab's top. Where layers touch, their faces cancel out.
   function measure(ctx, it) {
     if (it.geo !== undefined) return it.geo;
     it.geo = null;
-    var t = trisOf(ctx, it), n = t.length, i, a, b, c;
+    var t = trisOf(ctx, it), n = t.length, i, k, d;
     if (n < 9 || n > 4e6) return null;
-    var vol = 0, dirs = /** @type {any} */ ({}), best = /** @type {any} */ (null), flat = 0, longest = 0, ld = [1, 0, 0], ox = t[0], oy = t[1], oz = t[2];
+    var vol = 0, open = [0, 0, 0], all = 0, faces = /** @type {any} */ ({}), dirs = /** @type {any} */ ({}), longest = 0, ld = [1, 0, 0], ox = t[0], oy = t[1], oz = t[2];
     for (i = 0; i < n; i += 9) {
       var ax = t[i] - ox, ay = t[i + 1] - oy, az = t[i + 2] - oz, bx = t[i + 3] - ox, by = t[i + 4] - oy, bz = t[i + 5] - oz, cx = t[i + 6] - ox, cy = t[i + 7] - oy, cz = t[i + 8] - oz;
       vol += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
       var ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-      a = uy * vz - uz * vy; b = uz * vx - ux * vz; c = ux * vy - uy * vx;
-      var l = Math.sqrt(a * a + b * b + c * c);
+      var a = uy * vz - uz * vy, b = uz * vx - ux * vz, c = ux * vy - uy * vx, l = Math.sqrt(a * a + b * b + c * c), side = 1;
       if (!(l > 1e-12)) continue;
-      a /= l; b /= l; c /= l;
-      if (b < -1e-6 || (Math.abs(b) <= 1e-6 && (a < -1e-6 || (Math.abs(a) <= 1e-6 && c < 0)))) { a = -a; b = -b; c = -c; }
-      if (b > .7) flat += l / 2;
-      var k = Math.round(a * 20) + ',' + Math.round(b * 20) + ',' + Math.round(c * 20), d = dirs[k] || (dirs[k] = [0, a, b, c]);
-      d[0] += l / 2;
-      if (!best || d[0] > best[0]) best = d;
+      a /= l; b /= l; c /= l; l /= 2;
+      open[0] += a * l; open[1] += b * l; open[2] += c * l; all += l;
+      if (b < -1e-6 || (Math.abs(b) <= 1e-6 && (a < -1e-6 || (Math.abs(a) <= 1e-6 && c < 0)))) { a = -a; b = -b; c = -c; side = -1; }
+      k = Math.round(a * 20) + ',' + Math.round(b * 20) + ',' + Math.round(c * 20);
+      var at = k + '@' + Math.floor((a * ax + b * ay + c * az) * 1000 + .33);
+      d = faces[at] || (faces[at] = [0, a, b, c, k]);
+      d[0] += side * l;
       var e = ux * ux + uy * uy + uz * uz, f = vx * vx + vy * vy + vz * vz;
       if (e > longest) { longest = e; ld = [ux, uy, uz]; }
       if (f > longest) { longest = f; ld = [vx, vy, vz]; }
     }
-    if (!best) return null;
-    var plan = /^ifc(space|slab|covering|footing)$/i.test((it.el.props || {}).ifcType || '') || best[2] > .7;
-    // length: along the longest edge that lies in the facing plane
-    var nx = best[1], ny = best[2], nz = best[3], dd = ld[0] * nx + ld[1] * ny + ld[2] * nz, L;
-    ld = [ld[0] - dd * nx, ld[1] - dd * ny, ld[2] - dd * nz];
-    if (!plan && Math.abs(ny) < .1) ld = [-nz, 0, nx]; // upright: length is horizontal
-    L = Math.sqrt(ld[0] * ld[0] + ld[1] * ld[1] + ld[2] * ld[2]) || 1;
-    var lo = Infinity, hi = -Infinity, wl = Infinity, wh = -Infinity;
-    for (i = 0; i < n; i += 3) {
-      var s = (t[i] * ld[0] + t[i + 1] * ld[1] + t[i + 2] * ld[2]) / L, w = t[i] * nx + t[i + 1] * ny + t[i + 2] * nz;
-      if (s < lo) lo = s; if (s > hi) hi = s; if (w < wl) wl = w; if (w > wh) wh = w;
+    if (!all) return null;
+    var closed = Math.max(Math.abs(open[0]), Math.abs(open[1]), Math.abs(open[2])) < 1e-3 * all;
+    var best = /** @type {any} */ (null), upright = /** @type {any} */ (null), flat = 0, floor = 0, tops = 0, sides = 0;
+    for (i in faces) {
+      var g = faces[i], s = Math.abs(g[0]);
+      if (g[2] > .7) flat += s / 2;
+      floor += s * g[2] / 2;
+      if (g[2] > .99) tops += s / 2;
+      if (g[2] < .1) sides += s;
+      d = dirs[g[4]] || (dirs[g[4]] = [0, g[1], g[2], g[3]]);
+      d[0] += s;
+      if (!best || d[0] > best[0]) best = d;
+      if (g[2] < .1 && (!upright || d[0] > upright[0])) upright = d;
     }
-    return (it.geo = { volume: Math.abs(vol) / 6, area: (plan ? flat : best[0]) / 2, height: it.b[4] - it.b[1], length: hi - lo, width: wh - wl, n: [nx, ny, nz] });
+    var type = typeOf(it.el.props), wall = /^ifc(wall|curtainwall|door|window)$/i.test(type);
+    if (wall && upright) best = upright;
+    var nx = best[1], ny = best[2], nz = best[3];
+    var plan = /^ifcspace$/i.test(type) || (!wall && ny > .7) || (ny < .1 && /^ifc(slab|footing)$/i.test(type));
+    if (plan && ny < .7) { nx = nz = 0; ny = 1; }
+    // length: level along an upright shape, along the edges of a flat one,
+    // else along its longest edge
+    if (ny < .1) ld = [-nz, 0, nx];
+    else if (plan && upright) ld = [-upright[3], 0, upright[1]];
+    var dd = ld[0] * nx + ld[1] * ny + ld[2] * nz;
+    ld = [ld[0] - dd * nx, ld[1] - dd * ny, ld[2] - dd * nz];
+    var L = Math.sqrt(ld[0] * ld[0] + ld[1] * ld[1] + ld[2] * ld[2]) || 1; ld = [ld[0] / L, ld[1] / L, ld[2] / L];
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], ax3 = [ld, [ny * ld[2] - nz * ld[1], nz * ld[0] - nx * ld[2], nx * ld[1] - ny * ld[0]], [nx, ny, nz]];
+    for (i = 0; i < n; i += 3) for (k = 0; k < 3; k++) { var x = t[i] * ax3[k][0] + t[i + 1] * ax3[k][1] + t[i + 2] * ax3[k][2]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+    var len = hi[0] - lo[0], across = hi[1] - lo[1], thick = hi[2] - lo[2], H = it.b[4] - it.b[1], area = /** @type {number|null} */ (null), V = closed ? Math.abs(vol) / 6 : null;
+    var out = { volume: V, area: area, height: H, length: /** @type {number|null} */ (wall ? len : Math.max(len, across)), width: /** @type {number|null} */ (thick), n: [nx, ny, nz], thick: thick };
+    if (/^ifc(door|window)$/i.test(type)) area = len * H;
+    else if (V && /^ifcspace$/i.test(type)) area = floor;
+    else if (V && ny === best[2] && V >= .95 * thick * best[0] / 2 && V <= 1.02 * thick * best[0] / 2) { if (wall || plan || thick <= Math.min(len, across) / 2) area = best[0] / 2; }
+    else if (V && plan) area = ny > .99 ? floor : flat; // level: seen from above; sloping: the slope itself
+    else if (/^ifcwall$/i.test(type)) {
+      // round or with corners: from its plan (length × thickness) and outline
+      out.length = out.width = null;
+      var P = sides / 2 / H, q = P * P - 4 * tops;
+      // longer than its corner allows: leaves with a cavity, or a wall that turns back
+      if (V && Math.abs(tops * H - V) < .02 * V && q >= 0 && (P + Math.sqrt(q)) / 2 <= len + thick) { out.length = (P + Math.sqrt(q)) / 2; out.width = (P - Math.sqrt(q)) / 2; area = out.length * H; }
+    }
+    out.area = area;
+    return (it.geo = out);
   }
 
-  // Heights at which the vertical line through (x, z) crosses a mesh, as
-  // [in, out, in, out, …]; null when it is not a closed crossing.
+  // Heights at which the vertical line through (x, z) is inside a mesh, as
+  // [in, out, in, out, …]; solids that touch or overlap count as one. null
+  // when the mesh is not closed there, [] when the line misses it.
   /** @param {ArrayLike<number>} t @param {number} x @param {number} z */
   function crossings(t, x, z) {
-    var ys = /** @type {number[]} */ ([]);
+    var ys = /** @type {number[][]} */ ([]);
     for (var i = 0; i < t.length; i += 9) {
       var ax = t[i], az = t[i + 2], bx = t[i + 3], bz = t[i + 5], cx = t[i + 6], cz = t[i + 8];
       if ((ax > x && bx > x && cx > x) || (ax < x && bx < x && cx < x) || (az > z && bz > z && cz > z) || (az < z && bz < z && cz < z)) continue;
@@ -356,12 +420,33 @@
       if (Math.abs(d) < 1e-12) continue;
       var u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d, v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
       if (u < 0 || v < 0 || u + v > 1) continue;
-      ys.push(u * t[i + 1] + v * t[i + 4] + (1 - u - v) * t[i + 7]);
+      ys.push([u * t[i + 1] + v * t[i + 4] + (1 - u - v) * t[i + 7], d > 0 ? 1 : -1]);
     }
-    ys.sort(function(a, b) { return a - b; });
+    if (!ys.length) return [];
+    ys.sort(function(a, b) { return a[0] - b[0]; });
+    // a line through an edge meets both its triangles: the same face twice
+    var once = ys.filter(function(y, i) { for (var j = i - 1; j >= 0 && y[0] - ys[j][0] <= 1e-6; j--) if (ys[j][1] === y[1]) return false; return true; });
+    return union(once) || union(ys) || parity(once);
+  }
+  /** @param {number[][]} ys */
+  function union(ys) {
+    var out = /** @type {number[]} */ ([]), deep = 0, inn = ys[0][1], l = ys;
+    if (ys.length > 1 && ys[1][0] - ys[0][0] <= 1e-6 && ys[1][1] !== inn) return null;
+    for (var i = 0; i < l.length; i++) {
+      if (l[i][1] === inn) { if (!deep++) { if (out.length && l[i][0] - out[out.length - 1] <= 1e-5) out.pop(); else out.push(l[i][0]); } }
+      // an end just before the start it touches: take the start first
+      else if (!deep && i + 1 < l.length && l[i + 1][1] === inn && l[i + 1][0] - l[i][0] <= 1e-5) { var s = l[i]; l = l.slice(); l[i] = l[i + 1]; l[i + 1] = s; i--; }
+      else if (--deep < 0) return null;
+      else if (!deep) out.push(l[i][0]);
+    }
+    return deep ? null : out;
+  }
+  // Faces that look the wrong way: every second crossing is the way out.
+  /** @param {number[][]} ys */
+  function parity(ys) {
     var out = /** @type {number[]} */ ([]);
-    for (i = 0; i < ys.length; i++) if (!out.length || ys[i] - out[out.length - 1] > 1e-6) out.push(ys[i]);
-    return out.length && out.length % 2 === 0 ? out : null;
+    ys.forEach(function(y) { if (!out.length || y[0] - out[out.length - 1] > 1e-6) out.push(y[0]); });
+    return out.length % 2 ? null : out;
   }
   /** @param {any} ctx @param {any} it @param {number[]} p */
   function contains(ctx, it, p) {
@@ -377,7 +462,7 @@
   function probes(ctx, it) {
     var b = it.b, m = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2], g;
     if (!/^ifc(door|window)/i.test((it.el.props || {}).ifcType || '') || !(g = measure(ctx, it))) return [m];
-    var l = Math.sqrt(g.n[0] * g.n[0] + g.n[2] * g.n[2]) || 1, d = g.width / 2 + .35;
+    var l = Math.sqrt(g.n[0] * g.n[0] + g.n[2] * g.n[2]) || 1, d = g.thick / 2 + .35;
     // a low probe as well: room volumes may stop under a high window
     return [m, [m[0] + g.n[0] / l * d, m[1], m[2] + g.n[2] / l * d], [m[0] - g.n[0] / l * d, m[1], m[2] - g.n[2] / l * d]];
   }
@@ -392,10 +477,11 @@
   function roomOf(ctx, it) { return isRoom(it) ? it : roomsAt(ctx, it)[0] || null; }
 
   // Free height between `lowTris` and what is above it: the smallest gap on a
-  // set of vertical lines (corners and middles of both shapes).
+  // set of vertical lines (corners and middles of both shapes); 0 where they
+  // run into each other. null = not closed on any line.
   /** @param {ArrayLike<number>} low @param {ArrayLike<number>} up */
   function gapUp(low, up) {
-    var min = Infinity;
+    var min = Infinity, read = 0, broken = 0;
     function pts(/** @type {ArrayLike<number>} */ t) {
       var o = /** @type {number[][]} */ ([]), step = 9 * Math.max(1, Math.floor(t.length / 9 / 60));
       for (var i = 0; i < t.length; i += step) {
@@ -416,10 +502,11 @@
     for (var gx = 0; gx < 7; gx++) for (var gz = 0; gz < 7; gz++) grid.push([q[0] + (q[2] - q[0]) * (gx + .51) / 7, q[1] + (q[3] - q[1]) * (gz + .52) / 7]);
     pts(low).concat(pts(up), grid).forEach(function(p) {
       var a = crossings(low, p[0], p[1]), b = a && crossings(up, p[0], p[1]);
-      if (!a || !b) return;
-      for (var i = 1; i < a.length; i += 2) for (var j = 0; j < b.length; j += 2) if (b[j] >= a[i] - 1e-4) { min = Math.min(min, Math.max(0, b[j] - a[i])); break; }
+      if (!a || !b) { broken++; return; }
+      read++;
+      for (var i = 1; i < a.length; i += 2) for (var j = 0; j < b.length; j += 2) if (b[j + 1] > a[i] + 1e-4) { min = Math.min(min, Math.max(0, b[j] - a[i])); break; }
     });
-    return min;
+    return min === Infinity && broken > read ? null : min;
   }
   // Distance from `it` to `o` in a direction; Infinity = not that way, or
   // further than max.
@@ -427,7 +514,8 @@
     if (dir === 'above' || dir === 'below') {
       if (it.b[3] < o.b[0] || it.b[0] > o.b[3] || it.b[5] < o.b[2] || it.b[2] > o.b[5]) return Infinity;
       var g = dir === 'above' ? gapUp(trisOf(ctx, it), trisOf(ctx, o)) : gapUp(trisOf(ctx, o), trisOf(ctx, it));
-      return g <= max ? g : Infinity;
+      if (g == null) ctx.skip.add(it);
+      return g != null && g <= max ? g : Infinity;
     }
     if (dir === 'side' && (it.b[4] <= o.b[1] + .01 || it.b[1] >= o.b[4] - .01)) return Infinity;
     var d = ctx.env.geo.dist(it.el, o.el, max);
@@ -438,7 +526,7 @@
   /** @param {number[]} a @param {number[]} b */
   function within(a, b) { return a[0] >= b[0] && a[1] >= b[1] && a[2] >= b[2] && a[3] <= b[3] && a[4] <= b[4] && a[5] <= b[5]; }
   // Share of `it` (by volume) that lies inside the others, on 300
-  // vertical lines spread over its plan. null = shape not closed.
+  // vertical lines spread over its plan. null = a shape is not closed.
   function coverage(ctx, it, others) {
     var t = trisOf(ctx, it), up = /** @type {number[]} */ ([]), acc = /** @type {number[]} */ ([]), sum = 0, i;
     for (i = 0; i < t.length; i += 9) {
@@ -446,17 +534,18 @@
       if (ar > 1e-9) { sum += ar; up.push(i); acc.push(sum); }
     }
     if (!sum) return null;
-    var N = 300, total = 0, inside = 0, j = 0, ot = others.map(function(/** @type {any} */ o) { return { b: o.b, t: trisOf(ctx, o) }; });
+    var N = 300, unread = 0, total = 0, inside = 0, j = 0, ot = others.map(function(/** @type {any} */ o) { return { b: o.b, t: trisOf(ctx, o) }; });
     for (var s = 0; s < N; s++) {
       while (acc[j] < (s + .5) / N * sum) j++;
       i = up[j];
       var r1 = Math.sqrt((s * .754877666 + .31) % 1), r2 = (s * .569840291 + .17) % 1, u = 1 - r1, v = r1 * (1 - r2), w = r1 * r2;
       var x = u * t[i] + v * t[i + 3] + w * t[i + 6], z = u * t[i + 2] + v * t[i + 5] + w * t[i + 8], a = crossings(t, x, z);
-      if (!a) continue;
+      if (!a) { unread++; continue; }
       var iv = /** @type {number[][]} */ ([]);
       ot.forEach(function(/** @type {any} */ o) {
         if (x < o.b[0] || x > o.b[3] || z < o.b[2] || z > o.b[5]) return;
         var c = crossings(o.t, x, z);
+        if (!c) unread++;
         for (var k = 0; c && k < c.length; k += 2) iv.push([c[k], c[k + 1]]);
       });
       iv.sort(function(p, q) { return p[0] - q[0]; });
@@ -466,7 +555,7 @@
         for (var m = 0; m < iv.length; m++) { var lo = Math.max(at, iv[m][0]), hi = Math.min(a[k + 1], iv[m][1]); if (hi > lo) { inside += hi - lo; at = hi; } }
       }
     }
-    return total > 0 ? inside / total : null;
+    return total > 0 && unread < N / 20 ? inside / total : null;
   }
   // The box in front of an element, in its own directions: [origin, side,
   // up, out, half width, height, thickness/2].
@@ -532,12 +621,12 @@
     value: function*(ctx, r, on, add) {
       var miss = 0, bad = /** @type {any[]} */ ([]);
       for (var i = 0; i < on.length; i++) {
-        var v = value(ctx, on[i], r.key);
-        if (!passes(v, r.op || 'set', r.val)) { bad.push([on[i], v]); if (v == null) miss++; }
+        var why = /** @type {any} */ ({}), v = value(ctx, on[i], r.key, why);
+        if (!passes(v, r.op || 'set', r.val, why.si)) { bad.push([on[i], v, limit(v, r.val, why.si)]); if (v == null) miss++; }
         if ((i & 255) === 255) yield;
       }
       bad.forEach(function(x) {
-        var none = x[1] == null, n = num(x[1]), l = num(r.val), dev = (r.op === 'gte' || r.op === 'lte') && n != null && l ? Math.abs(n - l) / Math.abs(l) : null;
+        var none = x[1] == null, n = num(x[1]), l = x[2], dev = (r.op === 'gte' || r.op === 'lte') && n != null && l ? Math.abs(n - l) / Math.abs(l) : null;
         add(none ? 'missing' : 'wrong', x[0], { val: x[1], lim: r.val, sev: none ? (miss === on.length ? 'critical' : 'major') : dev != null ? byShare(dev) : 'major' });
       });
     },
@@ -546,7 +635,7 @@
       for (var i = 0; i < on.length; i++) {
         var a = value(ctx, on[i], r.key), b = value(ctx, on[i], r.key2);
         if (a == null || b == null) { if (r.both) add('missing', on[i], { val: a, lim: b }); }
-        else if (!passes(a, r.op || 'is', typeof b === 'number' ? b : String(b).replace(/[*?;]/g, '?'))) add('wrong', on[i], { val: a, lim: b });
+        else if (!passes(a, r.op || 'is', typeof b === 'number' ? b : String(b).replace(/[*?;]/g, '?'), true)) add('wrong', on[i], { val: a, lim: b });
         if ((i & 255) === 255) yield;
       }
     },
@@ -581,7 +670,7 @@
     gap: function*(ctx, r, on, add) {
       var near = index(select(ctx, r.to)), min = +r.min || 0, dir = r.dir || 'any', done = new Set();
       for (var i = 0; i < on.length; i++) {
-        var it = on[i]; if (!it.b) continue;
+        var it = on[i]; if (!it.b) { ctx.skip.add(it); continue; }
         var q = pad(it.b, dir === 'any' || dir === 'side' ? min : 0);
         if (dir === 'above') q[4] = it.b[4] + min; if (dir === 'below') q[1] = it.b[1] - min;
         var l = near(q);
@@ -601,7 +690,7 @@
     reach: function*(ctx, r, on, add) {
       var near = index(select(ctx, r.to)), max = +r.max || 0, tol = Math.max(max, .002), look = Math.max(tol * 3, 1), dir = r.dir || 'any';
       for (var i = 0; i < on.length; i++) {
-        var it = on[i]; if (!it.b) continue;
+        var it = on[i]; if (!it.b) { ctx.skip.add(it); continue; }
         var q = pad(it.b, dir === 'any' || dir === 'side' ? look : 0);
         if (dir === 'above') q[4] = it.b[4] + look; if (dir === 'below') q[1] = it.b[1] - look;
         var l = near(q), best = Infinity, who = null;
@@ -620,7 +709,7 @@
       var near = index(select(ctx, r.to)), depth = +r.depth || 1, up = r.up == null ? .05 : +r.up;
       for (var i = 0; i < on.length; i++) {
         var it = on[i], f = it.b && face(ctx, it);
-        if (!f) continue;
+        if (!f) { ctx.skip.add(it); continue; }
         var w = +r.width || f.hi[0] - f.lo[0], h = +r.height || f.hi[1] - f.lo[1], mid = (f.lo[0] + f.hi[0]) / 2, sides = /** @type {any[]} */ ([]);
         // the element's own size includes its frame, which the wall may cover
         var ix = +r.width ? .01 : Math.min(.07, w / 8), iy = +r.height ? .01 : Math.min(.07, h / 8);
@@ -642,11 +731,11 @@
     inside: function*(ctx, r, on, add) {
       var near = index(select(ctx, r.to)), lo = r.min == null || r.min === '' ? null : +r.min / 100, hi = r.max == null || r.max === '' ? null : +r.max / 100;
       for (var i = 0; i < on.length; i++) {
-        var it = on[i]; if (!it.b) continue;
+        var it = on[i]; if (!it.b) { ctx.skip.add(it); continue; }
         var l = near(it.b).filter(function(/** @type {any} */ o) { return o !== it && (!r.cross || o.m !== it.m); });
         yield;
         var c = l.length ? coverage(ctx, it, l) : 0;
-        if (c == null) continue;
+        if (c == null) { ctx.skip.add(it); continue; }
         if (lo != null && c < lo - 1e-6) add('outside', it, { val: Math.round(c * 100), lim: r.min, unit: '%', sev: c < lo * .5 ? 'critical' : 'major', other: l[0] });
         else if (hi != null && c > hi + 1e-6) {
           var top = l[0], tc = -1;
@@ -661,7 +750,8 @@
       var count = new Map(), of = select(ctx, r.to), min = num(r.min), max = num(r.max);
       for (var i = 0; i < of.length; i++) { roomsAt(ctx, of[i]).forEach(function(/** @type {any} */ rm) { count.set(rm, (count.get(rm) || 0) + 1); }); if ((i & 63) === 63) yield; }
       on.forEach(function(it) {
-        if (!isRoom(it) || !it.b) return;
+        if (!isRoom(it)) return;
+        if (!it.b) { ctx.skip.add(it); return; }
         var n = count.get(it) || 0;
         if (min != null && n < min) add('toofew', it, { val: n, lim: min, sev: n ? 'major' : 'critical' });
         else if (max != null && n > max) add('toomany', it, { val: n, lim: max });
@@ -673,7 +763,7 @@
       for (var i = 0; i < on.length; i++) {
         var it = on[i], name = str((it.el.props || {}).storey);
         if (!name) { add('nostorey', it, {}); continue; }
-        if (!it.b) continue;
+        if (!it.b) { ctx.skip.add(it); continue; }
         if (!memo.has(it.m)) memo.set(it.m, (ctx.env.storeys ? ctx.env.storeys(it.m) : []).slice().sort(function(/** @type {any} */ a, /** @type {any} */ b) { return a.y - b.y; }));
         var st = memo.get(it.m), k = st.findIndex(function(/** @type {any} */ s) { return s.name === name; });
         if (k < 0) continue;
@@ -735,7 +825,8 @@
 
   // Runs a set. Results are stable between runs and between versions of a
   // model: the key is made of the rule and the GlobalIds, never of a row
-  // number or a model id.
+  // number or a model id. Per rule: checked = elements looked at, other =
+  // elements of the second group, skipped = shapes that gave no answer.
   /** @param {any[]} models @param {any} set @param {any} env
    *  @param {{onProgress?:(done:number,total:number,name:string)=>void, cancelled?:()=>boolean}} [opt] */
   async function run(models, set, env, opt) {
@@ -743,27 +834,30 @@
     var ctx = context(models, env), rules = (set.rules || []).filter(function(/** @type {any} */ r) { return !r.off; }), outcome = /** @type {any} */ ({});
     var out = { at: Date.now(), set: set.id, results: /** @type {any[]} */ ([]), rules: /** @type {any} */ ({}), cancelled: false }, t = now();
     for (var i = 0; i < rules.length; i++) {
-      var r = rules[i], bad = new Set(), seen = /** @type {any} */ ({}), rec = out.rules[r.id] = { checked: 0, found: 0, problem: problem(r), error: /** @type {any} */ (null) };
+      var r = rules[i], bad = new Set(), seen = /** @type {any} */ ({}), rec = out.rules[r.id] = { checked: 0, found: 0, problem: problem(r), error: /** @type {any} */ (null), skipped: 0, other: /** @type {number|null} */ (null) };
       if (opt.onProgress) opt.onProgress(i, rules.length, r.name);
       if (r.cross && ctx.models.length < 2) rec.problem = 'models';
       if (rec.problem) continue;
       var on = select(ctx, r.on && r.on.length ? r.on : /^(holds|program)$/.test(r.kind) ? [{ type: 'IfcSpace' }] : r.on), gate = r.after && r.after.rule && outcome[r.after.rule];
       if (r.after && r.after.rule) on = on.filter(function(/** @type {any} */ it) { return gate && gate.on.has(it) && gate.bad.has(it) === (r.after.which === 'bad'); });
       rec.checked = on.length;
+      if (r.to && r.to.length) rec.other = select(ctx, r.to).length;
+      ctx.skip.clear();
+      var head = (set.id || '') + '/' + r.id + '|', sg = signature(r);
       var add = function(/** @type {string} */ cat, /** @type {any} */ who, /** @type {any} */ x) {
         var l = Array.isArray(who) ? who : [who];
         l.forEach(function(it) { bad.add(it); });
         var all = x.other ? l.concat([x.other]) : l, first = l[0], p = first ? first.el.props || {} : {};
-        var key = r.id + '|' + cat + '|' + (x.id != null ? x.id : all.length === 2 && x.other ? pairKey(l[0], x.other) : l.map(gid).sort().slice(0, 40).join('|'));
-        key = short(key, r.id + '|' + cat + '|');
+        var key = head + cat + '|' + (x.id != null ? x.id : all.length === 2 && x.other ? pairKey(l[0], x.other) : l.map(gid).sort().slice(0, 40).join('|'));
+        key = short(key, head + cat + '|');
         if (seen[key]) key += '|' + (++seen[key]); else seen[key] = 1;
         var b = first && first.b;
-        out.results.push({ k: key, r: r.id, c: cat, sev: r.sev && r.sev !== 'auto' ? r.sev : x.sev || 'major',
+        out.results.push({ k: key, r: r.id, c: cat, sg: r.kind === 'program' ? sg + '/' + x.lim : sg, sev: r.sev && r.sev !== 'auto' ? r.sev : x.sev || 'major',
           refs: all.map(function(it) { return { modelId: it.m.id, expressId: it.el.expressId }; }), g: all.map(gid),
           name: x.text && !first ? x.text : p.longName && isRoom(first) ? roomName(first) : p.name || (first ? '#' + first.el.expressId : ''), type: p.ifcType || '', storey: p.storey || '', model: first ? first.m.name : '',
           other: x.other ? { name: (x.other.el.props || {}).name || '', type: (x.other.el.props || {}).ifcType || '' } : null,
           val: x.val === undefined ? null : x.val, lim: x.lim === undefined ? null : x.lim, kind: x.kind || (/^(gap|reach|front)$/.test(r.kind) || cat === 'above' || cat === 'below' ? 'l' : r.key ? keyKind(ctx, r.key) : null), unit: x.unit || '', text: x.text || '',
-          at: all.length > 6 ? '' : short([r.id, cat, x.text || ''].concat(all.map(placeOf)).join('|'), r.id + '|'),
+          at: all.length > 6 ? '' : short(head + [cat, x.text || ''].concat(all.map(placeOf)).join('|'), head),
           pt: b ? [(b[0] + b[3]) / 2 + ctx.origin[0], (b[1] + b[4]) / 2 + ctx.origin[1], (b[2] + b[5]) / 2 + ctx.origin[2]] : null });
         rec.found++;
       };
@@ -774,6 +868,7 @@
           if (opt.cancelled && opt.cancelled()) { out.cancelled = true; return out; }
         }
       } catch (e) { rec.error = String((e && /** @type {any} */ (e).message) || e); }
+      rec.skipped = ctx.skip.size;
       outcome[r.id] = { on: new Set(on), bad: bad };
     }
     out.results.sort(function(a, b) { return SEV.indexOf(a.sev) - SEV.indexOf(b.sev); });
@@ -785,23 +880,32 @@
   function placeOf(it) {
     if (!it.b) return gid(it);
     var c = [0, 1, 2].map(function(i) { return Math.floor((it.b[i] + it.b[i + 3]) * 50 + .33) + '/' + Math.floor((it.b[i + 3] - it.b[i]) * 100 + .33); });
-    return ((it.el.props || {}).ifcType || '').replace('StandardCase', '') + c.join(',');
+    return typeOf(it.el.props) + c.join(',');
   }
   // Long keys (a group of elements) as a hash: keys are shared and stored.
   /** @param {string} s @param {string} head */
   function short(s, head) {
-    if (s.length <= 160) return s;
+    return s.length <= 160 ? s : head + '#' + hash(s);
+  }
+  /** @param {string} s */
+  function hash(s) {
     var a = 0x811c9dc5, b = 5381;
     for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) + c | 0; }
-    return head + '#' + (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length.toString(36);
+    return (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length.toString(36);
+  }
+  // What a rule asks, without its name, filter or severity: a decision is about
+  // this question.
+  /** @param {any} r */
+  function signature(r) {
+    return hash(['kind', 'key', 'key2', 'by', 'op', 'val', 'min', 'max', 'depth', 'width', 'height', 'up', 'sides', 'dir', 'tol', 'both', 'cross', 'perModel'].map(function(k) { return r[k] == null || r[k] === '' || r[k] === false ? '' : JSON.stringify(r[k]); }).join('|'));
   }
   function now() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
   function tick() { return new Promise(function(r) { setTimeout(r, 0); }); }
 
   // ── Decisions ────────────────────────────────────────────────────
-  // decisions: {key: {d:'ok'|'fix', by, at, note, val, pl: place}}. A decision counts as
+  // decisions: {key: {d:'ok'|'fix', by, at, note, val, sg: rule signature, pl: place}}. A decision counts as
   // long as the thing decided about is the same: when the value has moved
-  // (5 %, or another text) the result is open again, marked 'changed', with
+  // (5 %, or another text) or the rule asks something else, the result is open again, marked 'changed', with
   // the old decision still readable.
   /** @param {any} res @param {any} dec @returns {'open'|'ok'|'fix'|'changed'} */
   function status(res, dec) {
@@ -809,7 +913,7 @@
     if (!d || !d.d) return 'open';
     var a = d.val, b = res.val;
     var moved = typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) > Math.max(.002, .05 * Math.max(Math.abs(a), Math.abs(b))) : String(a == null ? '' : a) !== String(b == null ? '' : b);
-    return moved ? 'changed' : d.d;
+    return moved || (d.sg && res.sg && d.sg !== res.sg) ? 'changed' : d.d;
   }
   // Compares a run with the one before: what is new, what is gone. `last` =
   // {at, seen:{key: first seen}, info:{key: name}}; a rule that did not run
@@ -828,17 +932,18 @@
       if (r.at) place[r.at] = r.k;
     });
     out.results.forEach(function(/** @type {any} */ r) { seen[r.k] = before[r.k] || out.at; if (!first && !before[r.k] && ranBefore(last, r.r)) fresh[r.k] = true; });
-    for (var k in before) if (!seen[k]) { var rid = k.slice(0, k.indexOf('|')), rec = out.rules[rid]; if (rec && !rec.problem && !rec.error && !fewer) solved.push(k); else seen[k] = before[k]; }
-    return { seen: seen, place: place, fresh: fresh, solved: solved };
+    for (var k in before) if (!seen[k]) { var rid = k.slice(0, k.indexOf('|')), mine = (out.set || '') + '/', rec = rid.slice(0, mine.length) === mine && out.rules[rid.slice(mine.length)]; if (rec && !rec.problem && !rec.error && !fewer) solved.push(k); else seen[k] = before[k]; }
+    return { seen: seen, place: place, fresh: fresh, solved: solved, models: fewer ? last.models : (out.models || []).length };
   }
   function ranBefore(last, id) { return !last.ran || last.ran.indexOf(id) >= 0; }
 
   // ── Takeoff ──────────────────────────────────────────────────────
   // def: {id, name, on: filter, cols: [{key, label?, how:'group'|'sum'|'avg'|
   // 'min'|'max'|'list'|'count'}], each: true = one line per element}
+  // missing: per column the elements without a value, so not in its total.
   /** @param {any[]} models @param {any} def @param {any} env */
   function takeoff(models, def, env) {
-    var ctx = context(models, env), items = select(ctx, def.on), cols = def.cols || [], rows = new Map(), measured = 0;
+    var ctx = context(models, env), items = select(ctx, def.on), cols = def.cols || [], rows = new Map(), measured = 0, missing = cols.map(function() { return 0; });
     cols = cols.map(function(/** @type {any} */ c) { return Object.assign({}, c, { kind: keyKind(ctx, c.key), numeric: !/^(group|list)$/.test(c.how || 'group') }); });
     items.forEach(function(it, i) {
       var why = { measured: false }, vals = cols.map(function(/** @type {any} */ c) { return c.how === 'count' ? 1 : value(ctx, it, c.key, why); });
@@ -851,7 +956,7 @@
         var a = row.sum[j];
         if (!cols[j].numeric) { if (v != null) a.set.add(typeof v === 'number' ? round(v) : v); return; }
         var x = num(v);
-        if (x == null) return;
+        if (x == null) { missing[j]++; return; }
         a.n++; a.s += x; a.lo = Math.min(a.lo, x); a.hi = Math.max(a.hi, x);
       });
     });
@@ -867,7 +972,7 @@
       all.forEach(function(r) { var a = r.sum[j]; t.n += a.n; t.s += a.s; t.lo = Math.min(t.lo, a.lo); t.hi = Math.max(t.hi, a.hi); });
       return total(t, c.how);
     });
-    return { cols: cols, rows: all, totals: totals, count: items.length, measured: measured };
+    return { cols: cols, rows: all, totals: totals, count: items.length, measured: measured, missing: missing };
   }
   /** @param {number} n */
   function round(n) { return Math.round(n * 1e4) / 1e4; }
@@ -943,21 +1048,35 @@
       filled++;
       for (var k in keys) if (by[keys[k]] === undefined && unknown.indexOf(keys[k]) < 0) unknown.push(keys[k]);
       var at = +keyRow.getAttribute('r'), shift = rows.length - 1, ns = keyRow.namespaceURI, down = function(/** @type {string} */ ref) { return ref.replace(/(\$?[A-Z]+\$?)(\d+)/g, function(_, c, n) { return c + (+n > at ? +n + shift : n); }); };
+      // a formula: what lies below moves, a range over the line now covers all
+      // lines, the line itself is line y; other sheets stay as they are
+      var formula = function(/** @type {string} */ f, /** @type {number} */ y) {
+        return f.replace(/"[^"]*"|(!?)(\$?\b[A-Z]{1,3}\$?)(\d+)(?:(:\$?[A-Z]{1,3}\$?)(\d+))?(?![\w(])/g, function(all, other, a, n, b, m) {
+          if (!a || other) return all;
+          if (b) return a + (+n > at ? +n + shift : n) + b + (+m >= at ? +m + shift : m);
+          return a + (+n > at ? +n + shift : +n === at ? at + y : n);
+        });
+      };
       // rows below move down, with merged cells and drawings kept in place above
       var list = Array.from(data.getElementsByTagName('row')), after = list.slice(list.indexOf(keyRow) + 1);
       if (shift > 0) {
         after.forEach(function(/** @type {any} */ row) {
           row.setAttribute('r', String(+row.getAttribute('r') + shift));
-          Array.from(row.getElementsByTagName('c')).forEach(function(/** @type {any} */ c) { c.setAttribute('r', down(c.getAttribute('r'))); var f = c.getElementsByTagName('f')[0]; if (f) f.textContent = down(f.textContent); });
+          Array.from(row.getElementsByTagName('c')).forEach(function(/** @type {any} */ c) { c.setAttribute('r', down(c.getAttribute('r'))); });
         });
         Array.from(doc.getElementsByTagName('mergeCell')).forEach(function(/** @type {any} */ m) { m.setAttribute('ref', down(m.getAttribute('ref'))); });
       }
+      list.forEach(function(/** @type {any} */ row) {
+        if (row !== keyRow) Array.from(row.getElementsByTagName('f')).forEach(function(/** @type {any} */ f) { f.textContent = formula(f.textContent, 0); recalc(f); });
+      });
       var frag = doc.createDocumentFragment();
       rows.forEach(function(vals, y) {
         var row = keyRow.cloneNode(true); row.setAttribute('r', String(at + y));
         Array.from(row.getElementsByTagName('c')).forEach(function(/** @type {any} */ c) {
           var col = c.getAttribute('r').replace(/\d+/g, '');
           c.setAttribute('r', col + (at + y));
+          var f = c.getElementsByTagName('f')[0];
+          if (f) { f.textContent = formula(f.textContent, y); recalc(f); }
           if (!keys[col]) return;
           while (c.firstChild) c.removeChild(c.firstChild);
           c.removeAttribute('t');
@@ -972,12 +1091,22 @@
       var dim = doc.getElementsByTagName('dimension')[0]; if (dim && dim.parentNode) dim.parentNode.removeChild(dim);
       zip.file(paths[pi], new DOM.XMLSerializer().serializeToString(doc));
     }
+    var wb = zip.file('xl/workbook.xml');
+    if (wb) {
+      var wx = await wb.async('string');
+      wx = /<calcPr\b/.test(wx) ? wx.replace(/ fullCalcOnLoad="\w*"/, '').replace(/<calcPr\b/, '<calcPr fullCalcOnLoad="1"') : wx.replace(/<\/(sheets|externalReferences|definedNames)>(?![\s\S]*<\/(externalReferences|definedNames)>)/, '$&<calcPr fullCalcOnLoad="1"/>');
+      zip.file('xl/workbook.xml', wx);
+    }
     zip.remove('xl/calcChain.xml');
     var ct = zip.file('[Content_Types].xml'), rel = zip.file('xl/_rels/workbook.xml.rels');
     if (ct) zip.file('[Content_Types].xml', (await ct.async('string')).replace(/<Override[^>]*calcChain[^>]*\/>/, ''));
     if (rel) zip.file('xl/_rels/workbook.xml.rels', (await rel.async('string')).replace(/<Relationship [^>]*calcChain[^>]*\/>/, ''));
     return { blob: await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE' }), filled: filled, unknown: unknown };
   }
+
+  // the stored outcome of a formula is old now
+  /** @param {any} f */
+  function recalc(f) { Array.from(f.parentNode.getElementsByTagName('v')).forEach(function(/** @type {any} */ v) { v.parentNode.removeChild(v); }); }
 
   // Lines pasted from Excel → table of texts.
   /** @param {string} s */
@@ -1045,7 +1174,7 @@
 
   var api = {
     starters: starters, passes: passes,
-    context: context, select: select, value: value, keyKind: keyKind, num: num, inFilter: inFilter, classOf: classOf, measure: measure,
+    context: context, select: select, value: value, keyKind: keyKind, same: same, num: num, inFilter: inFilter, classOf: classOf, measure: measure,
     run: run, problem: problem, kinds: Object.keys(KINDS), severities: SEV, status: status, compare: compare,
     takeoff: takeoff, xlsx: xlsx, fillTemplate: fillTemplate, pasted: pasted, colName: colName
   };

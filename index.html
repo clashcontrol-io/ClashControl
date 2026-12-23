@@ -2858,7 +2858,7 @@ function startApp() {
       case A.UPD_MODEL:   return Object.assign({},s,{models:s.models.map(function(m){return m.id===a.id?Object.assign({},m,a.u):m})});
       case A.TOGGLE_ALL_STOREYS: return Object.assign({},s,{models:s.models.map(function(m){if(m.id!==a.id)return m;return Object.assign({},m,{hiddenStoreys:a.hide?a.storeys.reduce(function(o,st){o[st]=true;return o;},{}):{}}); })});
       case A.SET_CLASHES: /* falls through to MERGE_CLASHES with no prev clashes */
-      case A.MERGE_CLASHES: var _mr=mergeDetectionResults(a.v, a.t===A.MERGE_CLASHES?s.clashes:[], a.coverageModelIds, s.deniedPairs); _mr.clashes=_ccApplyAssignmentRules(_mr.clashes, s.assignmentRules); _gcEvent('clash-detection', _mr.clashes.length+' clashes'); /* Linked issues follow their clash: resolved when the run no longer finds it, reopened when it comes back (never one a person resolved / closed) — one undo step, §21.58. */ var _lc=a.t===A.MERGE_CLASHES?_ccIssueLifecycle(_mr.clashes, s.issues, a):null; if(_lc&&(_lc.resolved||_lc.reopened)){ _mr.clashes=_lc.clashes; _mr.deltaSummary=Object.assign({},_mr.deltaSummary,{issuesResolved:_lc.resolved||undefined,issuesReopened:_lc.reopened||undefined}); } var _st={clashes:_mr.clashes,detecting:false,activeId:null,floors:deriveFloors(_mr.clashes),lastDeltaSummary:_mr.deltaSummary, lastRunExcluded:a.excluded||null, lastAutoRerun:a.auto?{reason:a.auto,ts:_mr.deltaSummary.ts,delta:_mr.deltaSummary}:null}; if(_lc&&(_lc.resolved||_lc.reopened)){ _st.issues=_lc.issues; /* an automatic re-check says it in its own toast (lastAutoRerun) */ _st.lastIssueLifecycle=a.auto?Object.assign({},_lc.record,{auto:a.auto}):_lc.record; _st.changelog=(s.changelog||[]).concat(_lc.changelog); } /* One history entry per run, with its breakdowns (pair / severity / assignee / bucket) from one O(n) pass here — merge time only, never on an interaction (clash-history-core.js, INTERNALS §21.60). */ _st.runHistory=(s.runHistory||[]).concat([_ccRunHistoryEntry(_mr.clashes,_mr.deltaSummary,s.rules)]).slice(-100); if(a.detectionSettings)_st.detectionSettings=a.detectionSettings; if(s.prefs.resetFiltersOnRun!==false)_st.filters=Object.assign({},INIT_FILTERS); /* The bucket bar's "show" choices are per run, whatever the reset pref says: a new result starts on its review set. */ _st.filters=Object.assign({},_st.filters||s.filters,{showBuckets:[],hideBuckets:[]}); /* Grouped by root-cause element ("one row = one thing to fix", see _ccRootCauseKeyFor) whenever the user has nothing chosen — at any size: big sets render through the windowed list (VirtualList). Never write localStorage here — that's the user-facing CLASH_GROUP_BY dispatch's job. */ if((!Array.isArray(s.clashGroupBy)||s.clashGroupBy.length===0) && _mr.clashes.length>0) { _st.clashGroupBy=['element']; }
+      case A.MERGE_CLASHES: var _mr=mergeDetectionResults(a.v, a.t===A.MERGE_CLASHES?s.clashes:[], a.coverageModelIds, s.deniedPairs, s.models); _mr.clashes=_ccApplyAssignmentRules(_mr.clashes, s.assignmentRules); _gcEvent('clash-detection', _mr.clashes.length+' clashes'); /* Linked issues follow their clash: resolved when the run no longer finds it, reopened when it comes back (never one a person resolved / closed) — one undo step, §21.58. */ var _lc=a.t===A.MERGE_CLASHES?_ccIssueLifecycle(_mr.clashes, s.issues, a):null; if(_lc&&(_lc.resolved||_lc.reopened)){ _mr.clashes=_lc.clashes; _mr.deltaSummary=Object.assign({},_mr.deltaSummary,{issuesResolved:_lc.resolved||undefined,issuesReopened:_lc.reopened||undefined}); } var _st={clashes:_mr.clashes,detecting:false,activeId:null,floors:deriveFloors(_mr.clashes),lastDeltaSummary:_mr.deltaSummary, lastRunExcluded:a.excluded||null, lastAutoRerun:a.auto?{reason:a.auto,ts:_mr.deltaSummary.ts,delta:_mr.deltaSummary}:null}; if(_lc&&(_lc.resolved||_lc.reopened)){ _st.issues=_lc.issues; /* an automatic re-check says it in its own toast (lastAutoRerun) */ _st.lastIssueLifecycle=a.auto?Object.assign({},_lc.record,{auto:a.auto}):_lc.record; _st.changelog=(s.changelog||[]).concat(_lc.changelog); } /* One history entry per run, with its breakdowns (pair / severity / assignee / bucket) from one O(n) pass here — merge time only, never on an interaction (clash-history-core.js, INTERNALS §21.60). */ _st.runHistory=(s.runHistory||[]).concat([_ccRunHistoryEntry(_mr.clashes,_mr.deltaSummary,s.rules)]).slice(-100); if(a.detectionSettings)_st.detectionSettings=a.detectionSettings; if(s.prefs.resetFiltersOnRun!==false)_st.filters=Object.assign({},INIT_FILTERS); /* The bucket bar's "show" choices are per run, whatever the reset pref says: a new result starts on its review set. */ _st.filters=Object.assign({},_st.filters||s.filters,{showBuckets:[],hideBuckets:[]}); /* Grouped by root-cause element ("one row = one thing to fix", see _ccRootCauseKeyFor) whenever the user has nothing chosen — at any size: big sets render through the windowed list (VirtualList). Never write localStorage here — that's the user-facing CLASH_GROUP_BY dispatch's job. */ if((!Array.isArray(s.clashGroupBy)||s.clashGroupBy.length===0) && _mr.clashes.length>0) { _st.clashGroupBy=['element']; }
         return Object.assign({},s,_st);
       case A.ADD_CLASHES: { /* additive, non-destructive append (does NOT auto-resolve existing clashes like MERGE_CLASHES). Used by the accessibility panel. */
         var _addc=(a.v||[]).filter(Boolean); if(!_addc.length) return s;
@@ -3144,7 +3144,7 @@ function startApp() {
       case A.SET_CHECKS: return Object.assign({},s,{checks:a.replace?(a.v||{}):Object.assign({},s.checks,a.v)});
       case A.DECIDE_CHECKS: {
         var _dk=Object.assign({},(s.checks||{}).decisions);
-        (a.v||[]).forEach(function(x){ if(a.dec) _dk[x.k]=Object.assign({val:x.val,pl:x.pl},a.dec); else delete _dk[x.k]; });
+        (a.v||[]).forEach(function(x){ if(x.to) _dk[x.k]=x.to; else delete _dk[x.k]; });
         return Object.assign({},s,{checks:Object.assign({},s.checks,{decisions:_dk})});
       }
       case A.CHECK_RUN: return Object.assign({},s,{checkRun:a.v||null});
@@ -3563,7 +3563,7 @@ function startApp() {
   // cold-parse fallback — a current cache restores without reading the file.
   function _ccRestoreModelGeometry(id, cached, getEntry) {
     function cold() { return getEntry().then(_ccColdParseParkedEntry); }
-    var check = cached && (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.cl !== 1 || cached.gr !== 1);
+    var check = cached && (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.cl !== 2 || cached.gr !== 1);
     var pre = check ? getEntry().then(function(entry) { return _ccGeoCacheLacksSpaces(cached, entry); }) : Promise.resolve(false);
     return pre.then(function(lacks) {
       if (lacks) return cold();
@@ -4691,10 +4691,11 @@ function startApp() {
     // refreshed once the same way (docs/INTERNALS.md §21.49).
     // cl:1 — colours / transparency read with ccNormalizeIfcStyles (type
     // materials, IFC4 shading transparency), declared units and quantity kinds
-    // (stats.units), room names, door sizes; refreshed once the same way.
+    // (stats.units), room names, door sizes; cl:2 — properties of the type,
+    // what a property measures, rooms given as an outline; refreshed once the same way.
     // gs:1 — shared geometries stored once (geoData + md.g, see above);
     // caches without it hold pos/n8/nrm/idx on every mesh and still restore.
-    return {v:_ccGeoCacheV8Enabled()?8:7, sp:2, sem:1, xp:1, np:1, st:1, cl:1, hasPsets:hasPsets, pp:propsComplete ? 1 : 0, gs:1, geoData:geoData, meshData:meshData, elData:elData, storeys:result.storeys, storeyData:result.storeyData, spatialHierarchy:result.spatialHierarchy||{}, relatedPairs:result.relatedPairs||{}, spaceBoundaries:result.spaceBoundaries||null, gr:1, gridAxes:result.gridAxes||null, stats:result.stats};
+    return {v:_ccGeoCacheV8Enabled()?8:7, sp:2, sem:1, xp:1, np:1, st:1, cl:2, hasPsets:hasPsets, pp:propsComplete ? 1 : 0, gs:1, geoData:geoData, meshData:meshData, elData:elData, storeys:result.storeys, storeyData:result.storeyData, spatialHierarchy:result.spatialHierarchy||{}, relatedPairs:result.relatedPairs||{}, spaceBoundaries:result.spaceBoundaries||null, gr:1, gridAxes:result.gridAxes||null, stats:result.stats};
   }
 
 
@@ -4923,7 +4924,7 @@ function startApp() {
   // of re-parsing every older cache.
   function _ccGeoCacheLacksSpaces(cached, entry) {
     if (!cached || !entry || !entry.buffer) return false;
-    if (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.cl !== 1) return true;
+    if (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.cl !== 2) return true;
     return cached.gr !== 1 && _ccIfcHasBytes(entry.buffer, 'IFCGRIDAXIS(');
   }
   // Whether an IFC-SPF buffer contains `word` (ASCII), scanned as bytes.
@@ -5881,15 +5882,17 @@ function startApp() {
     return n;
   }
 
-  // ── Surface styles web-ifc does not read (docs/INTERNALS.md §21.68) ──
+  // ── Surface styles and rooms web-ifc does not read (docs/INTERNALS.md §21.68) ──
   // Rewrites the few lines concerned in the OPEN MODEL (never the file) before
   // the first geometry call, so instances, mapped items and shards all follow.
   // Shared by the worker and the main-thread fallback.
   function ccNormalizeIfcStyles(api, modelID) {
     var T = { SHADING: 846575682, RENDERING: 1878645084, SURFACE: 1300840506, STYLED: 3958052878, ASSIGN: 2417041796,
-      REL_MAT: 2655215786, REL_TYPE: 781010003, LAYER: 1304840413, COLMAP: 3570813810, CURVE: 3800577675, RGB: 776857604 };
+      REL_MAT: 2655215786, REL_TYPE: 781010003, LAYER: 1304840413, COLMAP: 3570813810, CURVE: 3800577675, RGB: 776857604,
+      SPACE: 3856911033, BBOX: 2581212453, CURVESET: 987898635, POLYLINE: 3724593414, POINT: 1123145078, AXIS3: 2740243338,
+      PROFILE: 3798115385, VOIDED: 2705031697, EXTRUDED: 477187591, SHAPE: 4240577450, DIR: 32440307 };
     var MAX_SCAN = 50000; // styled items read one by one (~10 us each)
-    var n = { transparency: 0, mixed: 0, typeMaterial: 0, layer: 0, colourMap: 0 };
+    var n = { transparency: 0, mixed: 0, typeMaterial: 0, layer: 0, colourMap: 0, rooms: 0 };
     function ids(t) { var out = []; try { var v = api.GetLineIDsWithType(modelID, t); for (var i = 0; i < v.size(); i++) out.push(v.get(i)); } catch (e) {} return out; }
     function raw(id) { return api.GetRawLineData(modelID, id); }
     function ref(id) { return { type: 5, value: id }; }
@@ -5997,6 +6000,40 @@ function startApp() {
         put(sh, T.RENDERING, [ref(rgb), { type: 4, value: a[1] ? 1 - num(a[1]) : 0 }, null, null, null, null, null, null, { type: 3, value: 'NOTDEFINED' }]);
         put(st, T.SURFACE, [null, { type: 3, value: 'BOTH' }, [ref(sh)]]);
         if (give(a[0].value, [ref(st)])) n.colourMap++;
+      });
+    });
+    // A room given only as an outline and a box (no solid) gets the solid they
+    // describe: the outline, as high as the box.
+    step(function() {
+      var next = api.GetMaxExpressID(modelID) + 1, up = 0;
+      function real(v) { return { type: 4, value: v }; }
+      function size(pl) { // area of a closed polyline, 0 = open
+        var p = raw(pl).arguments[0].map(function(q) { return raw(q.value).arguments[0].map(num); }), a = 0, m = p.length - 1;
+        if (m < 3 || Math.abs(p[0][0] - p[m][0]) + Math.abs(p[0][1] - p[m][1]) > 1e-6) return 0;
+        for (var i = 0; i < m; i++) a += p[i][0] * p[i + 1][1] - p[i + 1][0] * p[i][1];
+        return Math.abs(a) / 2;
+      }
+      ids(T.SPACE).forEach(function(id) {
+        var rep = raw(id).arguments[6], pds = rep && rep.type === 5 ? raw(rep.value) : null, box = null, set = null, other = false;
+        if (!pds) return;
+        pds.arguments[2].forEach(function(r) {
+          raw(r.value).arguments[3].forEach(function(it) {
+            var t = api.GetLineType(modelID, it.value);
+            if (t === T.BBOX) box = raw(it.value).arguments; else if (t === T.CURVESET) set = { ctx: raw(r.value).arguments[0], items: raw(it.value).arguments[0] }; else other = true;
+          });
+        });
+        if (other || !box || !set || !(num(box[3]) > 0)) return;
+        var rings = set.items.filter(function(c) { return c && api.GetLineType(modelID, c.value) === T.POLYLINE; }).map(function(c) { return { c: c, a: size(c.value) }; }).filter(function(x) { return x.a > 0; }).sort(function(x, y) { return y.a - x.a; });
+        if (!rings.length || rings.length !== set.items.length) return;
+        if (!up) put(up = next++, T.DIR, [[real(0), real(0), real(1)]]);
+        var pt = next++, ax = next++, pr = next++, ex = next++, sr = next++, prof = [{ type: 3, value: 'AREA' }, null, rings[0].c];
+        put(pt, T.POINT, [[real(0), real(0), real(num(raw(box[0].value).arguments[0][2]))]]);
+        put(ax, T.AXIS3, [ref(pt), null, null]);
+        put(pr, rings.length > 1 ? T.VOIDED : T.PROFILE, rings.length > 1 ? prof.concat([rings.slice(1).map(function(x) { return x.c; })]) : prof);
+        put(ex, T.EXTRUDED, [ref(pr), ref(ax), ref(up), real(num(box[3]))]);
+        put(sr, T.SHAPE, [set.ctx, { type: 1, value: 'Body' }, { type: 1, value: 'SweptSolid' }, [ref(ex)]]);
+        pds.arguments[2] = pds.arguments[2].concat([ref(sr)]);
+        put(rep.value, pds.type, pds.arguments); n.rooms++;
       });
     });
     return n;
@@ -6563,6 +6600,48 @@ function startApp() {
 
   function buildPropertyMap(api, modelID, onProgress) {
     var propMap = {}; // expressID -> {quantities:{}, psets:{}}
+    // What a property measures ('Set.Property' -> l | a | v), for reading its
+    // number in metres; psets keep the file's own number.
+    var kinds = propMap._k = {}, KIND = {IFCLENGTHMEASURE:'l', IFCPOSITIVELENGTHMEASURE:'l', IFCNONNEGATIVELENGTHMEASURE:'l', IFCAREAMEASURE:'a', IFCVOLUMEMEASURE:'v'};
+    function ref(x) { return x && x.value != null ? x.value : x; }
+    // Adds one property or quantity set to these ids.
+    function addSet(defId, objs) {
+      var def = api.GetLine(modelID, defId);
+      if (!def) return;
+      var setName = safeStr(def.Name) || 'Unknown';
+      var quantities = null, pset = null;
+      if (def.Quantities) {
+        quantities = {};
+        for (var q = 0; q < def.Quantities.length; q++) {
+          try {
+            var ql = api.GetLine(modelID, ref(def.Quantities[q]));
+            var qn = safeStr(ql.Name);
+            var qv = ql.LengthValue||ql.AreaValue||ql.VolumeValue||ql.WeightValue||ql.CountValue;
+            if (qn && qv != null) quantities[qn] = typeof qv === 'object' ? qv.value : qv;
+          } catch(e) {}
+        }
+      }
+      if (def.HasProperties) {
+        pset = {};
+        for (var p = 0; p < def.HasProperties.length; p++) {
+          try {
+            var pl = api.GetLine(modelID, ref(def.HasProperties[p]));
+            var pn = safeStr(pl.Name), many = pl.EnumerationValues || pl.ListValues;
+            var pv = pl.NominalValue != null ? pl.NominalValue : pl.SetPointValue != null ? pl.SetPointValue : many && many.length ? many.map(ref).join(', ') : null;
+            if (!pn || pv == null) continue;
+            pset[pn] = typeof pv === 'object' ? (pv.value != null ? pv.value : String(pv)) : pv;
+            if (KIND[pv.name] && !pl.Unit) kinds[setName + '.' + pn] = KIND[pv.name];
+          } catch(e) {}
+        }
+        if (!Object.keys(pset).length) pset = null;
+      }
+      for (var j = 0; j < objs.length; j++) {
+        var oid = ref(objs[j]);
+        if (!propMap[oid]) propMap[oid] = {quantities:{}, psets:{}};
+        if (quantities) Object.assign(propMap[oid].quantities, quantities);
+        if (pset) propMap[oid].psets[setName] = pset;
+      }
+    }
     try {
       var relIds = api.GetLineIDsWithType(modelID, IFC.IFCRELDEFINESBYPROPERTIES);
       var total = relIds.size();
@@ -6573,66 +6652,39 @@ function startApp() {
         }
         try {
           var rel = api.GetLine(modelID, relIds.get(i));
-          var defId = rel.RelatingPropertyDefinition ? (rel.RelatingPropertyDefinition.value||rel.RelatingPropertyDefinition) : null;
-          if (!defId) continue;
-          var def = api.GetLine(modelID, defId);
-          if (!def) continue;
-          var setName = safeStr(def.Name) || 'Unknown';
-          var quantities = null, pset = null;
-          if (def.Quantities) {
-            quantities = {};
-            for (var q = 0; q < def.Quantities.length; q++) {
-              try {
-                var qid = def.Quantities[q].value != null ? def.Quantities[q].value : def.Quantities[q];
-                var ql = api.GetLine(modelID, qid);
-                var qn = safeStr(ql.Name);
-                var qv = ql.LengthValue||ql.AreaValue||ql.VolumeValue||ql.WeightValue||ql.CountValue;
-                if (qn && qv != null) quantities[qn] = typeof qv === 'object' ? qv.value : qv;
-              } catch(e) {}
-            }
-          }
-          if (def.HasProperties) {
-            pset = {};
-            for (var p = 0; p < def.HasProperties.length; p++) {
-              try {
-                var pid = def.HasProperties[p].value != null ? def.HasProperties[p].value : def.HasProperties[p];
-                var pl = api.GetLine(modelID, pid);
-                var pn = safeStr(pl.Name);
-                var pv = pl.NominalValue;
-                if (pn && pv != null) pset[pn] = typeof pv === 'object' ? (pv.value != null ? pv.value : String(pv)) : pv;
-              } catch(e) {}
-            }
-            if (!Object.keys(pset).length) pset = null;
-          }
-          var objs = rel.RelatedObjects || [];
-          for (var j = 0; j < objs.length; j++) {
-            var oid = objs[j].value != null ? objs[j].value : objs[j];
-            if (!propMap[oid]) propMap[oid] = {quantities:{}, psets:{}};
-            if (quantities) Object.assign(propMap[oid].quantities, quantities);
-            if (pset) propMap[oid].psets[setName] = pset;
-          }
+          var defId = rel.RelatingPropertyDefinition ? ref(rel.RelatingPropertyDefinition) : null;
+          if (defId) addSet(defId, rel.RelatedObjects || []);
         } catch(e) {}
       }
     } catch(e) { console.warn('Property map build failed:', e.message||e); }
 
-    // Type-pset propagation via IfcRelDefinesByType.  See docs/INTERNALS.md § 21.18
+    // What the type says goes for each of its elements, unless the element
+    // says otherwise itself.  See docs/INTERNALS.md § 21.18
     try {
-      var typeRelIds = api.GetLineIDsWithType(modelID, IFC.IFCRELDEFINESBYTYPE);
+      var typeRelIds = api.GetLineIDsWithType(modelID, IFC.IFCRELDEFINESBYTYPE), typeRead = {};
       for (var ti = 0; ti < typeRelIds.size(); ti++) {
         try {
           var tRel = api.GetLine(modelID, typeRelIds.get(ti));
-          var typeId = tRel.RelatingType ? (tRel.RelatingType.value != null ? tRel.RelatingType.value : tRel.RelatingType) : null;
-          if (!typeId || !propMap[typeId]) continue;
+          var typeId = tRel.RelatingType ? ref(tRel.RelatingType) : null;
+          if (!typeId) continue;
+          if (!typeRead[typeId]) {
+            typeRead[typeId] = true;
+            (api.GetLine(modelID, typeId).HasPropertySets || []).forEach(function(h) { try { addSet(ref(h), [typeId]); } catch(e) {} });
+          }
+          if (!propMap[typeId]) continue;
           var typePm = propMap[typeId];
           var tObjs = tRel.RelatedObjects || [];
           for (var tj = 0; tj < tObjs.length; tj++) {
-            var toid = tObjs[tj].value != null ? tObjs[tj].value : tObjs[tj];
+            var toid = ref(tObjs[tj]);
             if (!propMap[toid]) propMap[toid] = {quantities:{}, psets:{}};
+            var own = propMap[toid];
             for (var psetName in typePm.psets) {
-              if (!propMap[toid].psets[psetName]) propMap[toid].psets[psetName] = typePm.psets[psetName];
+              var mine = own.psets[psetName], from = typePm.psets[psetName];
+              if (!mine) own.psets[psetName] = from;
+              else if (mine !== from) for (var pk in from) if (!(pk in mine)) { own.psets[psetName] = Object.assign({}, from, mine); break; }
             }
             for (var qName in typePm.quantities) {
-              if (propMap[toid].quantities[qName] == null) propMap[toid].quantities[qName] = typePm.quantities[qName];
+              if (own.quantities[qName] == null) own.quantities[qName] = typePm.quantities[qName];
             }
           }
         } catch(e) {}
@@ -7550,7 +7602,7 @@ function startApp() {
           elProps.storey = storeyMap[expressID] || '';
           elProps.material = matMap[expressID] || '';
           var pm = propMap[expressID];
-          if (pm) { elProps.quantities = _ccCanonQuantities(pm.quantities); elProps.psets = _ccCanonPsets(pm.psets); }
+          if (pm) { elProps.quantities = _ccCanonQuantities(pm.quantities); elProps.psets = _ccCanonPsets(pm.psets); elProps.pk = propMap._k; }
           rawElements.push({expressId:expressID, meshes:elMeshes, box:elBox.clone(), props:elProps});
           if (isSpace) _spaceGeoEids[expressID] = true;
         }
@@ -7600,7 +7652,7 @@ function startApp() {
           _rprops.storey = storeyMap[_reid] || '';
           _rprops.material = matMap[_reid] || '';
           var _rpm = propMap[_reid];
-          if (_rpm) { _rprops.quantities = _ccCanonQuantities(_rpm.quantities); _rprops.psets = _ccCanonPsets(_rpm.psets); }
+          if (_rpm) { _rprops.quantities = _ccCanonQuantities(_rpm.quantities); _rprops.psets = _ccCanonPsets(_rpm.psets); _rprops.pk = propMap._k; }
           rawElements.push({expressId:_reid, meshes:[], box:new THREE.Box3(), props:_rprops});
         } catch(e) { console.warn('[IFC] Stub element #' + _reid + ' failed:', e); }
       }
@@ -7704,7 +7756,7 @@ function startApp() {
         var pm = propMap[el.expressId];
         if (pm) {
           if (pm.quantities) el.props.quantities = _ccCanonQuantities(pm.quantities);
-          if (pm.psets)      el.props.psets      = _ccCanonPsets(pm.psets);
+          if (pm.psets)      { el.props.psets    = _ccCanonPsets(pm.psets); el.props.pk = propMap._k; }
           merged++;
         }
       }
@@ -7744,7 +7796,7 @@ function startApp() {
             if (pm2) {
               _ed.props = _ed.props || {};
               if (pm2.quantities) _ed.props.quantities = _ccCanonQuantities(pm2.quantities);
-              if (pm2.psets)      _ed.props.psets      = _ccCanonPsets(pm2.psets);
+              if (pm2.psets)      { _ed.props.psets    = _ccCanonPsets(pm2.psets); _ed.props.pk = propMap._k; }
             }
           }
         }
@@ -15130,8 +15182,13 @@ function startApp() {
   // regressions from #638 and ff02b09; graduated to the sole implementation
   // after a soak period — see MEMORY.md Architecture Decisions.
   var _ccReconciliationCore = window._ccClashReconciliationCore;
-  function mergeDetectionResults(newClashes, prevClashes, coverageModelIds, deniedMemory) {
-    var deps = _ccReconciliationDeps(null, deniedMemory);
+  function mergeDetectionResults(newClashes, prevClashes, coverageModelIds, deniedMemory, models) {
+    var deps = _ccReconciliationDeps(null, deniedMemory), ids = null;
+    // Is the element with this id (as in computeClashPair) in a loaded model?
+    if (models) deps.known = function(id) {
+      if (!ids) { ids = new Set(); models.forEach(function(m) { (m.elements || []).forEach(function(e) { var p = e.props || {}; if (p.globalId) ids.add(p.globalId); if (p.uniqueId) ids.add('u:' + p.uniqueId); }); }); }
+      return id.slice(0, 4) === 'eid:' || ids.has(id);
+    };
     if (coverageModelIds && !Array.isArray(coverageModelIds) && (coverageModelIds.a || coverageModelIds.b)) {
       // Precise single-rule coverage (the {a,b} shape from
       // _ccCoverageModelIds — every single-rule call site: RunDetectionModal,
@@ -27355,7 +27412,7 @@ function startApp() {
         props.storey = storeyResult.map[eid] || '';
         props.material = matMap[eid] || '';
         var pm = propMap[eid];
-        if (pm) { props.quantities = _ccCanonQuantities(pm.quantities); props.psets = _ccCanonPsets(pm.psets); }
+        if (pm) { props.quantities = _ccCanonQuantities(pm.quantities); props.psets = _ccCanonPsets(pm.psets); props.pk = propMap._k; }
         if (props.globalId) propsByGlobalId[props.globalId] = props;
         propsByExpressId[eid] = props;
       });
@@ -35688,6 +35745,12 @@ function startApp() {
     }
     return p ? _cc_t('check.problem.kind','This rule needs a newer version of ClashControl.') : '';
   }
+  // What the user must know before reading "no results" as "fine".
+  function _ccCkRemark(rec) {
+    return rec.problem ? _ccCkProblem(rec.problem) : !rec.checked ? _cc_t('check.noneToCheck','Nothing to check in these models')
+      : rec.other === 0 ? _cc_t('check.noOther','None of the other elements are in these models')
+      : rec.skipped ? _cc_t('check.noShape','{n} of {m} could not be checked: no usable shape',{n:rec.skipped, m:rec.checked}) : '';
+  }
   function _ccCkKind(k) {
     switch (k) {
       case 'value': return _cc_t('check.kind.value','A property is filled or has a value'); case 'agree': return _cc_t('check.kind.agree','Two properties say the same');
@@ -35716,10 +35779,14 @@ function startApp() {
     return out;
   }
   function _ccCkDecide(s, results, what, note) {
-    var before = (s.checks && s.checks.decisions) || {}, items = results.map(function(r) { return {k:r.k, val:r.val, pl:r.at || undefined}; });
-    var dec = what ? {d:what, by:(typeof _ccChangelogUser === 'string' && _ccChangelogUser.trim()) || '', at:Date.now(), note:note || ''} : null;
-    window._ccDispatch({t:A.DECIDE_CHECKS, v:items, dec:dec});
-    if (window._ccPushUndoable) window._ccPushUndoable({label:_cc_t('check.undo','Decision'), undo:function() { window._ccDispatch({t:A.SET_CHECKS, v:{decisions:before}}); }, redo:function() { window._ccDispatch({t:A.DECIDE_CHECKS, v:items, dec:dec}); }});
+    var dec = (s.checks && s.checks.decisions) || {}, by = (typeof _ccChangelogUser === 'string' && _ccChangelogUser.trim()) || '', at = Date.now();
+    // without a new note each result keeps the note it had
+    var items = results.map(function(r) { return {k:r.k, to:what ? {d:what, by:by, at:at, note:note != null ? note : (dec[r.k] || {}).note || '', val:r.val, sg:r.sg, pl:r.at || undefined} : null}; });
+    var before = results.map(function(r) { var o = dec[r.k] ? Object.assign({}, dec[r.k]) : null; if (o) delete o._sharedConflict; return {k:r.k, to:o}; });
+    var go = function(v) { return function() { window._ccDispatch({t:A.DECIDE_CHECKS, v:v}); }; };
+    go(items)();
+    // only these results: a colleague may have decided others meanwhile
+    if (window._ccPushUndoable) window._ccPushUndoable({label:_cc_t('check.undo','Decision'), undo:go(before), redo:go(items)});
   }
   function _ccCkShow(s, refs, fly) {
     if (!refs.length) return;
@@ -35756,7 +35823,7 @@ function startApp() {
       var rec = run.rules[r.id], n = {open:0, fix:0, ok:0, changed:0}, fresh = 0;
       if (r.off) { sum.push([r.name, null, null, null, null, null, _cc_t('check.off','Off')]); return; }
       run.results.forEach(function(x) { if (x.r !== r.id) return; n[view.status.get(x)]++; if (run.fresh[x.k]) fresh++; });
-      sum.push([r.name, rec ? rec.checked : null, n.open + n.changed, n.fix, n.ok, fresh, rec ? (rec.error || _ccCkProblem(rec.problem) || (rec.checked ? '' : _cc_t('check.noneToCheck','Nothing to check in these models'))) : '']);
+      sum.push([r.name, rec ? rec.checked : null, n.open + n.changed, n.fix, n.ok, fresh, rec ? rec.error || _ccCkRemark(rec) : '']);
     });
     var rows = [[_cc_t('check.rep.rule','Rule'), _cc_t('check.rep.severity','Severity'), _cc_t('check.rep.status','Status'), _cc_t('check.rep.result','Result'), _cc_t('check.key.name','Name'), _cc_t('check.key.type','IFC type'), _cc_t('check.key.storey','Storey'), _cc_t('check.key.model','Model'),
       _cc_t('check.rep.note','Note'), _cc_t('check.rep.by','Decided by'), _cc_t('check.rep.on','Decided on'), _cc_t('check.rep.since','Found since'), 'GlobalId'].map(B)];
@@ -35954,7 +36021,7 @@ function startApp() {
         if (out.cancelled) return null;
         var all = (now.checks && now.checks.last) || {}, last = all[setId] || null, cmp;
         out.models = ms.map(function(m) { return m.name; }); cmp = window._ccChecks.compare(last, out, now.checks && now.checks.decisions); out.fresh = cmp.fresh; out.seen = cmp.seen; out.solved = cmp.solved.length; out.first = !last; out.before = last && last.at;
-        var keep = Object.assign({}, all); keep[setId] = {at:out.at, models:ms.length, seen:cmp.seen, place:cmp.place, ran:Object.keys(out.rules)};
+        var keep = Object.assign({}, all); keep[setId] = {at:out.at, models:cmp.models, seen:cmp.seen, place:cmp.place, ran:Object.keys(out.rules).filter(function(id) { return !out.rules[id].problem && !out.rules[id].error; })};
         d({t:A.CHECK_RUN, v:out}); d({t:A.SET_CHECKS, v:{last:keep}});
         return out;
       });
@@ -36006,7 +36073,7 @@ function startApp() {
     };
     var row = function(r, rule) {
       var st = view.status.get(r), on = cur === r.k, dd = dec[r.k];
-      return html`<div key=${r.k} data-cc-ck-result=${r.k} tabIndex="0" role="button" aria-pressed=${on ? 'true' : 'false'} onClick=${function() { pick(r); }} onKeyDown=${function(e) { if (e.key === 'Enter' && e.target === e.currentTarget) pick(r); }}
+      return html`<div key=${r.k} data-cc-ck-result=${r.k} tabIndex="0" role="group" aria-label=${r.name || rule.name} aria-current=${on ? 'true' : 'false'} onClick=${function() { pick(r); }} onKeyDown=${function(e) { if (e.key === 'Enter' && e.target === e.currentTarget) pick(r); }}
         style=${{padding:'var(--space-2) var(--space-3) var(--space-2) var(--space-6)',borderBottom:'1px solid var(--border-subtle)',cursor:'pointer',borderLeft:'2px solid ' + (on ? 'var(--accent)' : 'transparent'),background:on ? 'var(--bg-secondary)' : 'none'}}>
         <div style=${{display:'flex',gap:'var(--space-2)',alignItems:'baseline'}}><span data-cc-data="1" style=${{flex:1,minWidth:0,fontSize:'var(--text-xs)',color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:on ? 'normal' : 'nowrap'}}>${r.name}</span>
           <span style=${{fontSize:'var(--text-2xs)',color:r.sev === 'critical' ? 'var(--color-danger-fg)' : 'var(--text-muted)',flexShrink:0}}>${st === 'ok' ? _cc_t('check.st.ok','Accepted') : st === 'fix' ? _cc_t('check.st.fix','To fix') : run.fresh[r.k] ? _cc_t('check.new','New') : _ccPrSevWord(r.sev)}</span></div>
@@ -36042,10 +36109,10 @@ function startApp() {
             <div style=${{display:'flex',alignItems:'center',gap:'var(--space-2)',padding:'var(--space-1) var(--space-3)',minHeight:32}}>
               ${editSet && html`<input type="checkbox" aria-label=${_cc_t('check.ruleOn','Rule is on')} checked=${!rule.off} onChange=${function(e) { var on = e.target.checked; saveSet({rules:set.rules.map(function(x) { return x.id === rule.id ? Object.assign({}, x, {off:!on}) : x; })}); }} />`}
               <button type="button" aria-expanded=${t && open[rule.id] ? 'true' : 'false'} onClick=${function() { if (editSet) setEditing(rule); else if (t && t.hits.length) toggle(rule.id); }} style=${Object.assign({}, S_BTN_SM, {flex:1,minWidth:0,textAlign:'left',background:'none',padding:'var(--space-1) 0',color:rule.off ? 'var(--text-muted)' : 'var(--text-primary)',cursor:editSet || (t && t.hits.length) ? 'pointer' : 'default'})}>
-                ${rule.name}${(bad || (rec && (rec.error || rec.problem || !rec.checked))) && html`<span style=${Object.assign({display:'block'}, S_CK_HINT)}>${rec && rec.error ? rec.error : bad || (rec && rec.problem) ? _ccCkProblem(bad || rec.problem) : _cc_t('check.noneToCheck','Nothing to check in these models')}</span>`}</button>
+                ${rule.name}${(bad || (rec && (rec.error || _ccCkRemark(rec)))) && html`<span data-cc-ck-remark="1" style=${Object.assign({display:'block'}, S_CK_HINT)}>${rec && rec.error ? rec.error : bad ? _ccCkProblem(bad) : _ccCkRemark(rec)}</span>`}</button>
               ${editSet ? html`<button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { setEditing(rule); }}>${_cc_t('common.edit','Edit')}</button>`
                 : rule.off ? html`<span style=${S_CK_HINT}>${_cc_t('check.off','Off')}</span>`
-                : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || '✓'}</span>`}
+                : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || (rec.error || rec.skipped || rec.other === 0 ? '–' : '✓')}</span>`}
               ${!editSet && t && t.hits.length > 0 && html`<span aria-hidden="true" style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)'}}>${open[rule.id] ? '▲' : '▼'}</span>`}
             </div>
             ${!editSet && t && open[rule.id] && html`<div>${t.groups.map(function(g) {
@@ -36131,7 +36198,7 @@ function startApp() {
           <${CkFilter} id="takeoff" s=${s} keys=${props.keys} label=${_cc_t('check.which','Which elements')} value=${def.on} onChange=${function(v) { save({on:v}); }} />
           <div style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)'}}><span style=${{fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}>${_cc_t('check.columns','Columns')}</span>
             ${def.cols.map(function(c, i) { return html`<div key=${i} style=${{display:'flex',gap:'var(--space-1)',alignItems:'center'}}>
-              <div style=${{flex:'3 1 0',minWidth:0}}>${c.how === 'count' ? html`<input disabled value=${_cc_t('check.key.count','Number')} style=${S_CK_IN} />` : html`<${CkKey} s=${s} keys=${props.keys} value=${c.key} onChange=${function(v) { col(i, {key:v, how:v.charAt(0) === '#' ? 'sum' : c.how === 'sum' && v.charAt(0) === '@' ? 'group' : c.how}); }} />`}</div>
+              <div style=${{flex:'3 1 0',minWidth:0}}>${c.how === 'count' ? html`<input disabled aria-label=${_cc_t('check.property','Property')} value=${_cc_t('check.key.count','Number')} style=${S_CK_IN} />` : html`<${CkKey} s=${s} keys=${props.keys} value=${c.key} onChange=${function(v) { col(i, {key:v, how:v.charAt(0) === '#' ? 'sum' : c.how === 'sum' && v.charAt(0) === '@' ? 'group' : c.how}); }} />`}</div>
               <select aria-label=${_cc_t('check.howLabel','What to do with the values')} value=${c.how || 'group'} onChange=${function(e) { col(i, e.target.value === 'count' ? {how:'count', key:'#count'} : {how:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {flex:'2 1 0'})}>${['group','sum','avg','min','max','list','count'].map(function(h) { return html`<option key=${h} value=${h}>${_ccCkHow(h)}</option>`; })}</select>
               <button type="button" aria-label=${_cc_t('check.left','Move left')} title=${_cc_t('check.left','Move left')} disabled=${!i} style=${S_BTN_GHOST_SM} onClick=${function() { var n = def.cols.slice(); n.splice(i - 1, 0, n.splice(i, 1)[0]); save({cols:n}); }}>↑</button>
               <button type="button" aria-label=${_cc_t('check.removeColumn','Remove column')} title=${_cc_t('check.removeColumn','Remove column')} style=${S_BTN_GHOST_SM} onClick=${function() { save({cols:def.cols.filter(function(_, j) { return j !== i; })}); }}>×</button></div>`; })}
@@ -36150,13 +36217,14 @@ function startApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ctx and the takeoff are what the table comes from
     var t = useMemo(function() { return def && ctxSig ? window._ccChecks.takeoff(_ccCkModels(s), def, _ccCkEnv(s)) : null; }, [def, ctxSig]);
     if (!t) return null;
+    var short = t.missing.map(function(n, j) { return n ? _cc_t('check.missing','{n} without a value',{n:n}) : ''; });
     var names = t.cols.map(function(c) { return _ccCkColName(s, c); }), cell = function(v) { return v == null ? '' : typeof v === 'number' ? (Math.round(v * 1e3) / 1e3).toLocaleString() : v; };
     var firstGroup = t.cols.find(function(c) { return !c.numeric; }), colored = firstGroup && s.colorByClass === 'byProperty' && s.colorByProp === firstGroup.key;
     function toExcel() {
       var B = function(x) { return {v:x, b:true}; }, n = t.rows.length, C = window._ccChecks.colName, rows = [names.map(B)].concat(t.rows.map(function(r) { return r.vals; }));
       rows.push(t.cols.map(function(c, j) { return c.numeric ? {v:t.totals[j], b:true, f:c.how === 'sum' || c.how === 'count' ? 'SUBTOTAL(109,' + C(j) + '2:' + C(j) + (n + 1) + ')' : undefined} : j === 0 ? B(_cc_t('check.total','Total')) : null; }));
       var each = window._ccChecks.takeoff(_ccCkModels(s), Object.assign({}, def, {each:true, cols:def.cols.filter(function(c) { return c.how !== 'count'; }).concat([{key:'@guid', how:'group'}])}), _ccCkEnv(s));
-      var info = [[B(def.name)], [_cc_t('check.rep.models','Models'), _ccCkModels(s).map(function(m) { return m.name; }).join(', ')], [_cc_t('check.rep.made','Made on'), new Date().toLocaleString()], [_cc_t('check.elementsWord','Elements'), t.count], [_cc_t('check.measuredWord','Measured from the shape'), t.measured]];
+      var info = [[B(def.name)], [_cc_t('check.rep.models','Models'), _ccCkModels(s).map(function(m) { return m.name; }).join(', ')], [_cc_t('check.rep.made','Made on'), new Date().toLocaleString()], [_cc_t('check.elementsWord','Elements'), t.count], [_cc_t('check.measuredWord','Measured from the shape'), t.measured]].concat(names.map(function(n, j) { return [n, short[j] && short[j] + '. ' + _cc_t('check.notInTotal','Not in the total')]; }).filter(function(x) { return x[1]; }));
       window._ccChecks.xlsx(JSZip, [{name:def.name, head:1, last:n + 1, rows:rows}, {name:_cc_t('check.elementsWord','Elements'), head:1, rows:[each.cols.map(function(c) { return B(_ccCkColName(s, c)); })].concat(each.rows.map(function(r) { return r.vals; }))}, {name:_cc_t('check.rep.about','About'), rows:info, widths:[28, 60]}])
         .then(function(b) { _dlBlob(b, _ccCkFile(def.name, '.xlsx')); });
     }
@@ -36182,7 +36250,7 @@ function startApp() {
         <thead><tr>${names.map(function(n, j) { return html`<th key=${j} scope="col" style=${Object.assign({}, TD, {position:'sticky',top:0,background:'var(--bg-secondary)',textAlign:t.cols[j].numeric ? 'right' : 'left',fontWeight:'var(--weight-semibold)',color:'var(--text-secondary)',zIndex:1})}>${n}</th>`; })}</tr></thead>
         <tbody>${t.rows.slice(0, 1000).map(function(r, i) { return html`<tr key=${i} data-cc-ck-line=${i} tabIndex="0" aria-selected=${sel === i ? 'true' : 'false'} onClick=${function() { setSel(i); _ccCkShow(s, r.refs, {pt:true}); }} onKeyDown=${function(e) { if (e.key === 'Enter') { setSel(i); _ccCkShow(s, r.refs, {pt:true}); } }}
           style=${{cursor:'pointer',background:sel === i ? 'var(--accent-bg)' : 'none'}}>${r.vals.map(function(v, j) { return html`<td key=${j} title=${typeof v === 'string' ? v : null} style=${t.cols[j].numeric || typeof v === 'number' ? Object.assign({}, TD, NUM) : TD}>${cell(v)}</td>`; })}</tr>`; })}</tbody>
-        <tfoot><tr>${t.totals.map(function(v, j) { return html`<td key=${j} style=${Object.assign({}, TD, t.cols[j].numeric ? NUM : {}, {position:'sticky',bottom:0,background:'var(--bg-secondary)',fontWeight:'var(--weight-semibold)'})}>${j === 0 && !t.cols[j].numeric ? _cc_t('check.total','Total') : cell(v)}</td>`; })}</tr></tfoot></table>
+        <tfoot><tr>${t.totals.map(function(v, j) { return html`<td key=${j} style=${Object.assign({}, TD, t.cols[j].numeric ? NUM : {}, {position:'sticky',bottom:0,background:'var(--bg-secondary)',fontWeight:'var(--weight-semibold)'})}>${j === 0 && !t.cols[j].numeric ? _cc_t('check.total','Total') : cell(v)}${short[j] && html`<div data-cc-ck-missing=${t.missing[j]} title=${_cc_t('check.notInTotal','Not in the total')} style=${{fontFamily:'var(--font-body)',fontWeight:'var(--weight-regular)',color:'var(--color-warning-fg)'}}>${short[j]}</div>`}</td>`; })}</tr></tfoot></table>
         ${t.rows.length > 1000 && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-3)'}, S_CK_HINT)}>${_cc_t('check.moreRows2','{n} more lines. The Excel file has them all.',{n:t.rows.length - 1000})}</div>`}</div>
     </section>`;
   }

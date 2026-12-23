@@ -249,7 +249,7 @@ test('an export with all new GlobalIds keeps status, number and denials', () => 
   const old = core.mergeDetectionResults(mk('v1'), [], deps()).clashes;
   old[0].status = 'resolved'; old[1].assignee = 'x'; old[2].status = 'denied';
   const mem = core.updateDeniedMemory({}, old.map((c) => ({ ...c, status: 'open' })), old, deps());
-  const d = deps({ isDeniedClash: core.makeDeniedMatcher(mem, identity.computeClashPair) });
+  const d = deps({ isDeniedClash: core.makeDeniedMatcher(mem, identity.computeClashPair), known: (id) => !id.startsWith('u:v1') });
   // a new clash of the same types somewhere else, and one at an old place but of other types
   const next = [...mk('v2'), clash('n', 'n1', 'n2', [9, 0, 0], { elemAType: 'IfcDuctSegment', elemBType: 'IfcWall' }), clash('o', 'o1', 'o2', [3, 0.2501, 0], { elemAType: 'IfcPipeSegment', elemBType: 'IfcWall' })];
   const out = core.mergeDetectionResults(next, old, d);
@@ -258,5 +258,23 @@ test('an export with all new GlobalIds keeps status, number and denials', () => 
   assert.equal(by(0).status, 'resolved'); assert.equal(by(1).assignee, 'x'); assert.equal(by(2), undefined); assert.equal(by(3).number, 4);
   // while the denied pair itself is still there, a copy next to it is a new clash
   const copy = clash('c', 'c1', 'c2', [2, 0.2501, 0], { elemAType: 'IfcDuctSegment', elemBType: 'IfcWall' });
-  assert.equal(core.mergeDetectionResults([...mk('v1'), copy], old, d).deltaSummary.newCount, 1);
+  assert.equal(core.mergeDetectionResults([...mk('v1'), copy], old, { ...d, known: () => true }).deltaSummary.newCount, 1);
+});
+
+test('a decision never moves to another element that happens to be at the same place', () => {
+  const T = { elemAType: 'IfcDuctSegment', elemBType: 'IfcWall', modelAId: 'mep' };
+  const arch = clash('x', 'PIPE', 'ARCH', [1, 2, 3], { ...T, modelBId: 'arch' }), str = () => clash('y', 'PIPE', 'STR', [1.001, 2, 3], { ...T, modelBId: 'str' });
+  const old = core.mergeDetectionResults([arch], [], deps()).clashes, denied = old.map((c) => ({ ...c, status: 'denied' }));
+  const mem = core.updateDeniedMemory({}, old, denied, deps()), is = core.makeDeniedMatcher(mem, identity.computeClashPair);
+  for (const known of [undefined, () => true, () => false]) {
+    // only MEP x structure checked now: the denied one was MEP x architect
+    const out = core.mergeDetectionResults([str()], denied, deps({ isDeniedClash: is, known, coverage: (c) => c.modelBId === 'str' })).clashes;
+    const c = out.find((q) => q.modelBId === 'str');
+    assert.equal(c.status, 'open'); assert.equal(c._delta, 'new');
+  }
+  // the architect's wall got a new GlobalId, the pipe did not: the same clash
+  const again = clash('z', 'PIPE', 'ARCH2', [1.001, 2, 3], { ...T, modelBId: 'arch' });
+  assert.equal(core.mergeDetectionResults([again], denied, deps({ isDeniedClash: is, known: (id) => id !== 'u:ARCH' })).clashes.length, 0);
+  // both walls exist: two walls at one place, the second is a new clash
+  assert.equal(core.mergeDetectionResults([again], denied, deps({ isDeniedClash: is, known: () => true })).clashes.some((c) => c._delta === 'new'), true);
 });

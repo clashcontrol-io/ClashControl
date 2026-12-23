@@ -182,7 +182,7 @@ test('decisions hold in the next version, until the value changes', async () => 
   assert.deepEqual(last.fresh, {}); assert.deepEqual(next.solved, [v1.results[0].k]);
   const again = C.compare({ seen: {}, ran: ['r'] }, v1);
   assert.deepEqual(Object.keys(again.fresh), [v1.results[0].k]);
-  const off = { results: [], rules: {}, at: 9 };
+  const off = { set: 's', results: [], rules: {}, at: 9 };
   assert.deepEqual(C.compare({ seen: last.seen }, off).solved, [], 'a rule that did not run solves nothing');
 });
 
@@ -255,4 +255,86 @@ test('every ready-made rule can run, here and in the country packs', () => {
     for (const c of t.classes) for (const r of c.rows) assert.ok(typeof r.cls === 'string' && (r.type || r.key), c.id);
     for (const k of t.takeoffs) for (const c of k.cols) assert.ok(c.key && c.how, k.id);
   }
+});
+
+test('properties in the units of the file: what the file marks as a length is metres', async () => {
+  const door = (v, pk) => el('IfcDoor', null, { psets: { P: { ClearWidth: v } }, pk });
+  const L = { 'P.ClearWidth': 'l' }, m = model([door(800, L), door(950, L), door(800, {}), door('800', {}), door('0.95 m', {})]);
+  const ctx = C.context([m], env());
+  assert.deepEqual(ctx.items.map((i) => C.value(ctx, i, 'P.ClearWidth')).map((x) => (typeof x === 'number' ? +x.toFixed(6) : x)), [.8, .95, 800, '800', '0.95 m']);
+  assert.equal(C.keyKind(ctx, 'p.clearwidth'), 'l'); assert.equal(C.keyKind(ctx, 'clearwidth'), 'l');
+  const a = await run(m, { kind: 'value', key: 'P.ClearWidth', op: 'gte', val: '900 mm' });
+  assert.deepEqual(a.results.map((r) => (typeof r.val === 'number' ? +r.val.toFixed(6) : r.val)), [.8, 800, '800'], 'a bare number is read in the unit of the limit, never passed by accident');
+});
+
+test('text that looks like a number stays text; lists of numbers work', () => {
+  assert.equal(C.same('1.10', '1.1'), false); assert.equal(C.same('01', '1'), false); assert.equal(C.same('0,9', '0.9'), true);
+  assert.equal(C.same(60, '30;60'), true); assert.equal(C.same('60', '30; 60'), true); assert.equal(C.same(90, '30;60'), false);
+  assert.equal(C.same(.9, '900 mm', true), true); assert.equal(C.same('EI60', 'ei*;x'), true);
+});
+
+// an outline (x, z), closed, extruded from y0 to y1
+function prism(pts, y0, y1) {
+  const area = pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0);
+  if (area > 0) pts = pts.slice().reverse(); // seen from above, so the faces look outward
+  const { ShapeUtils, Vector2 } = require('three'), out = [], v = pts.map((p) => new Vector2(p[0], p[1]));
+  ShapeUtils.triangulateShape(v, []).forEach(([a, b, c]) => {
+    const up = (pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[c][0] - pts[a][0]) * (pts[b][1] - pts[a][1]) < 0 ? [a, b, c] : [a, c, b];
+    up.forEach((i) => out.push(pts[i][0], y1, pts[i][1])); up.slice().reverse().forEach((i) => out.push(pts[i][0], y0, pts[i][1]));
+  });
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; out.push(p[0], y0, p[1], q[0], y0, q[1], q[0], y1, q[1], p[0], y0, p[1], q[0], y1, q[1], p[0], y1, p[1]); });
+  return out;
+}
+function shaped(type, tris) {
+  const e = el(type, [0, 0, 0, 1, 1, 1]), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  tris.forEach((v, i) => { lo[i % 3] = Math.min(lo[i % 3], v); hi[i % 3] = Math.max(hi[i % 3], v); });
+  return Object.assign(e, { _t: new Float32Array(tris), box: { min: { x: lo[0], y: lo[1], z: lo[2] }, max: { x: hi[0], y: hi[1], z: hi[2] } } });
+}
+test('measured quantities: layers, corners, curves, upright tiles, doors; no answer rather than a wrong one', () => {
+  const b = (q, deg) => Array.from(boxTris(q, deg)), arc = [], R = 4, n = 48;
+  for (let i = 0; i <= n; i++) arc.push([R * Math.cos(i / n * Math.PI / 2), R * Math.sin(i / n * Math.PI / 2)]);
+  for (let i = n; i >= 0; i--) arc.push([(R - .2) * Math.cos(i / n * Math.PI / 2), (R - .2) * Math.sin(i / n * Math.PI / 2)]);
+  const L = [[0, 0], [4, 0], [4, .2], [.2, .2], [.2, 4], [0, 4]];
+  const of = (type, tris) => { const e = shaped(type, tris), ctx = C.context([model([e])], env()); return (k) => C.value(ctx, ctx.items[0], k); };
+  const near = (a, b, tol, what) => assert.ok(a != null && Math.abs(a - b) <= tol * b, what + ': ' + a + ' should be ' + b);
+  let v = of('IfcCovering', b([0, 0, 0, 4, 3, .02])); near(v('#area'), 12, 1e-3, 'wall tiles');
+  v = of('IfcCovering', b([0, 0, 0, 4, .02, 3])); near(v('#area'), 12, 1e-3, 'floor tiles');
+  v = of('IfcSlab', b([0, 0, 0, 5, .2, 3], 20).concat(b([0, .2, 0, 5, .25, 3], 20))); near(v('#area'), 15, 1e-3, 'two layers'); near(v('#length'), 5, 1e-3, 'slab length'); near(v('#volume'), 3.75, 1e-3, 'volume'); near(v('#width'), .25, 1e-3, 'thickness');
+  v = of('IfcWall', b([0, 0, 0, 4, 3, .1]).concat(b([0, 0, .1, 4, 3, .3]))); near(v('#area'), 12, 1e-3, 'two leaves'); near(v('#length'), 4, 1e-3, 'length');
+  v = of('IfcWall', b([0, 0, 0, 4, 3, .1]).concat(b([0, 0, .15, 4, 3, .3]))); assert.equal(v('#area'), null, 'leaves with a cavity: not certain');
+  v = of('IfcWall', prism(L, 0, 3)); near(v('#length'), 7.8, 1e-3, 'corner'); near(v('#area'), 23.4, 1e-3, 'corner'); near(v('#width'), .2, 1e-3, 'corner');
+  v = of('IfcWall', prism(arc, 0, 3)); near(v('#length'), 3.9 * Math.PI / 2, 2e-3, 'round'); near(v('#area'), 3.9 * Math.PI / 2 * 3, 2e-3, 'round'); near(v('#width'), .2, 5e-3, 'round');
+  v = of('IfcDoor', b([0, 0, 0, .1, 2.1, .1]).concat(b([.8, 0, 0, .9, 2.1, .1]), b([.1, .02, .04, .8, 2, .06]))); near(v('#area'), .9 * 2.1, 1e-3, 'door');
+  v = of('IfcColumn', b([0, 0, 0, .3, 3, .3])); assert.equal(v('#area'), null); near(v('#length'), 3, 1e-3, 'column');
+  v = of('IfcSpace', prism(L, 0, 2.6)); near(v('#area'), 1.56, 1e-3, 'room');
+  const open = b([0, 0, 0, 4, 3, .2]).slice(18); assert.equal(of('IfcWall', open)('#volume'), null, 'not closed');
+});
+
+test('free height: stacked layers, and something that runs into the element', async () => {
+  const tray = el('IfcCableCarrierSegment', [0, 2, 0, 4, 2.1, .3]), up = (tris) => shaped('IfcSlab', tris), b = (q) => Array.from(boxTris(q));
+  const rule = { kind: 'gap', on: type('IfcCableCarrierSegment'), to: type('IfcSlab'), dir: 'above', min: .3 };
+  const layers = await run([tray, up(b([-1, 2.3, -1, 5, 2.4, 1]).concat(b([-1, 2.4, -1, 5, 2.6, 1])))], rule);
+  assert.equal(layers.results.length, 1); assert.ok(Math.abs(layers.results[0].val - .2) < 1e-6); assert.equal(layers.rules.r.skipped, 0);
+  const into = await run([tray, up(b([1, 2.05, -1, 2, 2.6, 1]))], rule);
+  assert.equal(into.results[0].val, 0);
+});
+
+test('a rule says what it did not look at', async () => {
+  const wall = el('IfcWall', [0, 0, 0, 1, 3, .1]), ghost = el('IfcWall', null);
+  const r = await run([wall, ghost], { kind: 'gap', on: type('IfcWall'), to: type('IfcColumn'), min: .5 });
+  assert.deepEqual([r.rules.r.checked, r.rules.r.other, r.rules.r.skipped, r.results.length], [2, 0, 1, 0]);
+});
+
+test('a decision is about the question that was asked', async () => {
+  const e = el('IfcDoor', null, { overallWidth: .8 }), ask = (over, set = 's') => C.run([model([e])], { id: set, rules: [{ id: 'r1', name: 'r', on: [], kind: 'value', key: '#width', op: 'gte', val: '900 mm', ...over }] }, env());
+  const a = (await ask({})).results[0], dec = { [a.k]: { d: 'ok', val: a.val, sg: a.sg } };
+  assert.equal(C.status(a, dec), 'ok'); assert.equal(C.status((await ask({ name: 'other name', sev: 'minor' })).results[0], dec), 'ok');
+  assert.equal(C.status((await ask({ val: '1000 mm' })).results[0], dec), 'changed');
+  assert.equal(C.status((await ask({}, 'other set')).results[0], dec), 'open');
+});
+
+test('IfcDoorStandardCase is a door; a takeoff says how many have no value', () => {
+  const a = el('IfcDoorStandardCase', null, { overallWidth: .9 }), b = el('IfcDoor', null);
+  const t = C.takeoff([model([a, b])], { on: type('IfcDoor'), cols: [{ key: '@type' }, { key: '#count', how: 'count' }, { key: '#width', how: 'sum' }] }, env());
+  assert.equal(t.rows.length, 1); assert.deepEqual(t.rows[0].vals, ['IfcDoor', 2, .9]); assert.deepEqual(t.missing, [0, 0, 1]);
 });

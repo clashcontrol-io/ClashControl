@@ -404,9 +404,9 @@ The Splat reference-layers panel (just above) shows what's loaded via `_ccLoadSp
 
 ### 21.18 Type pset propagation via IfcRelDefinesByType
 
-**Code reference:** in `loadIFC()` after the main property loop.
+**Code reference:** `buildPropertyMap`; test: `tests/ifc-type-props-and-rooms.test.js`.
 
-Propagates type-level psets/quantities to instances. The main loop builds `propMap` entries for type entities (`IfcBeamType`, `IfcColumnType`, etc.) because they can be targets of `IfcRelDefinesByProperties`. We then copy those entries down to each related instance without overwriting instance-level assignments — so structural profile psets (`Pset_ProfileProperties`, `Pset_BeamCommon`, …) that live on the type become visible on each beam/column instance.
+What a type states goes for each of its elements. Two routes: sets related to the type with `IfcRelDefinesByProperties`, and `IfcTypeObject.HasPropertySets`, the normal one, which was not read until 2026-12-23 (a fire rating on a Revit door type looked missing). The element's own value wins, per property, not per set. The same function reads enumerated, list and bounded (set point) properties, and records what a property measures (`props.pk`).
 
 ### 21.19 Smart re-run memo (narrow-phase)
 
@@ -946,12 +946,13 @@ Every state key belongs to exactly one lifecycle, and lifecycle events only touc
 
 ### 21.68 Colours and transparency as the model states them (2026-12-23)
 
-**Code reference:** `ccNormalizeIfcStyles` (called right after every `OpenModel`, serialized into the worker), `_ccPartLook`, `_hasPane` (render-style swap); test: `tests/ifc-surface-styles.test.js`.
+**Code reference:** `ccNormalizeIfcStyles` (called right after every `OpenModel`, serialized into the worker), `_ccPartLook`, `_hasPane` (render-style swap); test: `tests/ifc-surface-styles.test.js`, `tests/ifc-type-props-and-rooms.test.js`.
 
 - **Reader gaps.** web-ifc 0.0.77 ignores: a material on the TYPE (common in Revit files), transparency on `IfcSurfaceStyleShading` (IFC4), a surface style listed after a curve style, presentation-layer styles, indexed colour maps. The normaliser rewrites those few lines in the open model, never in the file, before the first geometry call. A colour map gives an item its most used colour. A style per `IfcFace` is still not read.
 - **Viewer overrides.** Shaded / Rendered forced walls, slabs, railings, curtain walls, doors and more opaque, and every part of a window to glass. Now the stated colour and transparency win. Names and types decide only for a part without a style (web-ifc's opaque white), and never when the element has a stated see-through part. `IfcMember` stays solid: Revit gives mullions the curtain wall's glass material.
 - **GLB + IFC pairs.** The first geometry's colour was painted over all parts, on a material shared with other elements; material names were not read at all.
-- **Cache:** `cl:1`; older geometry caches are re-read once.
+- **Rooms without a solid.** Some exports (ArchiCAD, IFC2x3) give a room only a `FootPrint` outline and a bounding box; web-ifc draws neither. The normaliser adds the solid they describe (outline × box height). In the Schependomlaan model that is 94 of 100 rooms.
+- **Cache:** `cl:2`; older geometry caches are re-read once.
 
 ### 21.69 A new file of a loaded model is a version (2026-12-23)
 
@@ -1004,3 +1005,23 @@ A shard worker opens the `File` with `OpenModelFromCallback` + `FileReaderSync` 
 - The next visit normally needs neither the file nor permission: the geometry cache rebuilds the model. Without a usable cache the browser wants a click before it asks permission, so the model is listed as parked with Restore (`PARK_MODEL` with `model`). A moved file and a file changed since are reported (`err.ccDisk`, `mtime`).
 - Other browsers keep a copy and get one notice per session pointing to Chrome / Edge (`_ccNudgeDiskBrowser`; also when storage is full), plus the text in Settings.
 - Reading and building a model still needs memory for its geometry; this removes the copy of the source, not that. Test: `tests/browser/disk-files.mjs`.
+
+### 21.74 Model check: rule sets, classes, takeoff (2026-12-23)
+
+**Code reference:** `addons/checks.js` (engine, `window._ccChecks`), "Model check" block before `DataQualityPanel` in `index.html` (`ModelCheckPanel`, `_ccCk*`), `templates` in `regulations/*.json`; tests: `tests/checks.test.js`, `tests/browser/model-check.mjs`, `cloud-share.mjs`, `ai-first.mjs`.
+
+- **Why.** Offices keep Solibri for one weekly loop: run a saved rule set, walk the results, accept or reject with a remark, report, and next week see only what is new; plus quantities to Excel. That loop is what this does. The property rules (§21.62), IDS and national standards stay in Data Quality; a rule of kind `ids` runs an IDS file inside a set.
+- **One vocabulary** for rules, classes and takeoffs: a key (`@type`, `@storey`, `@class:<id>`, …, `#area`, `#volume`, …, or a property `Pset.Name`), an operator (`is isnt has set unset gte lte`; `*` and `?` match, `;` is "one of") and a filter that is read top to bottom (`add` / `and` / `not`). Lengths are metres.
+- **Rule kinds:** `value` · `agree` (parts of a relation) · `alike` (elements of one type) · `unique` · `gap` (distance at least) · `reach` (something within) · `front` (free space at a door) · `inside` (every element in a room) · `holds` (rooms contain) · `storey` · `program` (room list pasted from Excel) · `ids`. `cross` = only between models. `after` = only elements that passed / failed another rule. A rule never reads as "nothing found" when it did not look: `problem` (cannot run), `other: 0` (no elements in the second group), `skipped` (elements without a usable shape) show as a remark and a dash instead of a tick, in the panel, the Excel report and the AI answer.
+- **Quantities:** what the file states, in its declared unit; else measured from the triangles, and the table says how many were measured. `_ccComputeTakeoff` and the element menu use the same function. A column says how many elements have no value and are not in its total.
+- **Measuring** (`measure`): faces that touch inside an element cancel out (layers); a flat piece must satisfy volume = area × thickness; round and cornered walls come from their plan; doors and windows are width × height. When the shape does not answer for certain (not closed, leaves with a cavity) the value is empty, never a guess. Checked against the quantities ArchiCAD wrote into the Schependomlaan model: walls, slabs and all 100 rooms agree, apart from slivers thinner than they are wide.
+- **Property units:** `props.pk` (one object per model, `Pset.Name` → l / a / v, from the IFC measure type) turns lengths, areas and volumes into metres. A bare number without a measure type is read in the unit the limit is written in.
+- **Text is text:** "1.10" is not "1.1"; only values the file states as numbers compare as numbers.
+- **Decisions** (`checks.decisions[key] = {d, by, at, note, val, sg, pl}`) hold as long as the value is the same (5 %) and the rule asks the same (`sg`, the rule without its name, filter and severity); after that the result is open again, marked changed. The key starts with the rule set, so two sets never share a decision. Undo touches only the results it was about.
+- **New GlobalIds do not lose decisions.** A result has a place: rule, category, IFC type, centre and size in centimetres. `compare` gives a result the key it had when the same place is found, from the last run or from the decision itself (`pl`, so also for a colleague who never ran the set). On two real weekly exports in which every GlobalId had changed, all 1,106 results were recognised. Clashes do the same (`clash-reconciliation-core.js`: same two types and models, same point, and every old element that differs is no longer in the loaded models — `options.known`; without that a denied clash with the architect's wall would hide one with the engineer's wall at the same place).
+- **Solved** counts only results of rules that ran, and nothing when fewer models are open than last time.
+- **Sharing:** kind `check` in the change log. `sets|<id>`, `classes|<id>`, `takeoffs|<id>` (field `item`) and `d|<result key>` (fields `d`, `note`). Results of a run are not shared; everyone runs on their own model. Keys over 160 characters are hashed.
+- **Own Excel layout:** `fillTemplate` repeats the line with `<column name>` cells; formulas in that sheet follow (a range over the line covers all lines) and Excel recalculates on opening.
+- **Dutch templates** (`BIM basis ILS`, NL-SfB) are data in `regulations/nl.json`, `verified: false`.
+- **AI:** `get_model_checks`, `save_model_check`, `run_model_check`, `decide_model_check`, `takeoff`.
+- **Not there:** escape routes, reading Solibri `.cset` files, presentations with slides, automatic column widths per office report.

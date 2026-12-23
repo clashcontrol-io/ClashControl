@@ -1369,7 +1369,7 @@
     if (!def) def = { on: [{ mode: 'add', type: '*' + p.filter + '*' }], cols: (p.columns || ['@typeName', '#count', '#length', '#area', '#volume']).map(function(k) { return { key: k, how: k === '#count' ? 'count' : k.charAt(0) === '#' ? 'sum' : 'group' }; }) };
     var env = M.env(st); env.classes = env.classes.concat(M.starters().classes.filter(function(c) { return !env.classes.some(function(q) { return q.id === c.id; }); }));
     var t = window._ccChecks.takeoff(M.models(st), def, env);
-    return { elements: t.count, measured_from_shape: t.measured, columns: t.cols.map(function(c) { return M.column(st, c); }), lines: t.rows.length, rows: t.rows.slice(0, p.limit || 100).map(function(r) { return r.vals; }), totals: t.totals };
+    return { elements: t.count, measured_from_shape: t.measured, columns: t.cols.map(function(c) { return M.column(st, c); }), lines: t.rows.length, rows: t.rows.slice(0, p.limit || 100).map(function(r) { return r.vals; }), totals: t.totals, without_a_value_so_not_in_the_total: t.missing };
   };
   handlers.set_measure_units = function(p) {
     var v = (p && p.units) || 'auto';

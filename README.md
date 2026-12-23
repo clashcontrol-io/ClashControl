@@ -25,6 +25,7 @@ Built for architects, engineers, and BIM coordinators who are tired of paying th
 - **Model explorer** — browse elements by storey, IFC type, discipline, or material with visibility toggles and color-by-classification
 - **Issue management** — create issues linked to elements, set priority/status/category, assign to team members
 - **Data quality & IDS** — BIM-basics checks, national data standards from country packs (ILS / NL-SfB and RVB for the Netherlands; any country can add its own as JSON), plus IDS (Information Delivery Specification) import/validation
+- **Model check** — your own rule sets (properties, distances, free space, rooms, room program), accept or reject results with a remark; decisions stay when the next export comes in, even with new GlobalIds. Classes and quantity takeoff to Excel or your own Excel layout
 - **AI assistant** — type plain-language commands ("show structural vs MEP clashes", "top view"), and get AI-generated clash titles and triage suggestions
 - **Real-world context** — drop the model onto a satellite/OSM basemap from its IFC georeferencing, and load LAS/PLY/PCD/XYZ/PTS/PTX point clouds as reference layers
 - **BCF import/export** — standard BCF 2.1 / 3.0 format for interoperability with Revit, Navisworks, Solibri, and BIMcollab

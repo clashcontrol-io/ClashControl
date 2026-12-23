@@ -78,7 +78,7 @@ await page.waitForTimeout(150);
 if (!await page.locator('[data-cc-ck-result]').count()) await page.locator('[data-cc-ck-rule] button[aria-expanded=false]').first().click();
 await page.locator('[data-cc-ck-result]').first().click();
 await page.keyboard.press('f'); await page.waitForTimeout(150);
-await page.locator('[data-cc-ck-result][aria-pressed=true] [data-cc-ck-issue]').click(); await page.waitForTimeout(150);
+await page.locator('[data-cc-ck-result][aria-current=true] [data-cc-ck-issue]').click(); await page.waitForTimeout(150);
 const issue = await page.evaluate(() => window._ccLatestState.issues[0]);
 check(await n('fix') === 2 && issue && issue.source === 'model_check' && issue.elemA && issue.qualityGids.length === 1, 'F marks a result to fix, Issue makes an issue of it', issue);
 while (await page.locator('[data-cc-ck-ok]').count()) { await page.locator('[data-cc-ck-ok]').first().click(); await page.waitForTimeout(80); const c = page.locator('[data-cc-ck-rule] button[aria-expanded=false]'); if (!await page.locator('[data-cc-ck-ok]').count() && await c.count() && await n('open')) await c.first().click(); }
@@ -108,6 +108,15 @@ const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data
 const zip = await JSZip.loadAsync(await readFile(await dl.path())), sheet = await zip.file('xl/worksheets/sheet1.xml').async('string');
 const last = sheet.slice(sheet.lastIndexOf('<row ')), nums = [...last.matchAll(/<v>([^<]*)<\/v>/g)].map((m) => +m[1]);
 check(nums[0] === want.n && want.v > 0 && Math.abs(nums[nums.length - 1] - want.v) < want.v * .001, 'the Excel totals equal the sums over the walls', { nums, want });
+
+// an office's own workbook: the total under the line covers every line
+const own = await page.evaluate(async () => {
+  const C = window._ccChecks, src = await C.xlsx(JSZip, [{ name: 'A', rows: [['<Name>', '<Number>', { v: 0, f: 'B1*2' }], ['Total', { v: 1, f: 'SUM(B1:B1)' }, { v: 1, f: 'B2+Other!B1' }]] }]);
+  const out = await C.fillTemplate(JSZip, await src.arrayBuffer(), ['Name', 'Number'], [['a', 1], ['b', 2], ['c', 3]]);
+  const x = await (await JSZip.loadAsync(await out.blob.arrayBuffer())).file('xl/worksheets/sheet1.xml').async('string');
+  return { f: [...x.matchAll(/<f[^>]*>([^<]*)<\/f>/g)].map((m) => m[1]), stale: /<\/f><v/.test(x) };
+});
+check(own.f.join() === 'B1*2,B2*2,B3*2,SUM(B1:B3),B4+Other!B1' && !own.stale, 'formulas in an own Excel layout follow the inserted lines', own);
 
 // project file
 const back = await page.evaluate(() => {

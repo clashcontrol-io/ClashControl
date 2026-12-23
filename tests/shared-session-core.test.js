@@ -31,7 +31,7 @@ function app(user) {
       case 'SET_CHECKS': st = Object.assign({}, s, { checks: Object.assign({}, s.checks, a.v) }); break;
       case 'DECIDE_CHECKS': {
         const dec = Object.assign({}, (s.checks || {}).decisions);
-        a.v.forEach((x) => { if (a.dec) dec[x.k] = Object.assign({ val: x.val, pl: x.pl }, a.dec); else delete dec[x.k]; });
+        a.v.forEach((x) => { if (x.to) dec[x.k] = x.to; else delete dec[x.k]; });
         st = Object.assign({}, s, { checks: Object.assign({}, s.checks, { decisions: dec }) }); break;
       }
       default: break;
@@ -305,7 +305,7 @@ test('undo of a run\'s issue changes (CLASH_BATCH_RESTORE issuePrev) is shared a
 test('model check: rule sets and decisions are shared, a double decision is a conflict for both', () => {
   const a = app('ua'), b = app('ub');
   a.act({ t: 'SET_CHECKS', v: { sets: [{ id: 's1', name: 'Doors', rules: [{ id: 'r', name: 'x' }] }], last: { s1: { at: 1 } } } });
-  a.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g1', val: 0.24, pl: 'here' }, { k: 'r||g2', val: null }], dec: { d: 'ok', by: 'Ann', at: 5, note: 'agreed' } });
+  a.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g1', to: { d: 'ok', by: 'Ann', at: 5, note: 'agreed', val: 0.24, pl: 'here' } }, { k: 'r||g2', to: { d: 'ok', by: 'Ann', at: 5, note: 'agreed', val: null } }] });
   assert.equal(a.sess.pending(), 5, 'one set, two decisions with a note; results stay local');
   a.exchange(b);
   assert.equal(b.st.checks.sets[0].name, 'Doors');
@@ -316,8 +316,8 @@ test('model check: rule sets and decisions are shared, a double decision is a co
   b.exchange(a);
   assert.equal(a.st.checks.decisions['r||g1'].by, 'Ann');
   // both decide the same one, differently, without seeing the other
-  a.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g3', val: 1 }], dec: { d: 'ok', by: 'Ann', at: 6, note: '' } });
-  b.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g3', val: 1 }], dec: { d: 'fix', by: 'Bob', at: 7, note: '' } });
+  a.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g3', to: { d: 'ok', by: 'Ann', at: 6, note: '', val: 1 } }] });
+  b.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g3', to: { d: 'fix', by: 'Bob', at: 7, note: '', val: 1 } }] });
   a.exchange(b); b.exchange(a);
   for (const u of [a, b]) { const x = u.st.checks.decisions['r||g3']; assert.equal(x._sharedConflict[0].field, 'd'); assert.equal(x.d, undefined, 'open until someone chooses'); }
   const m = b.st.checks.decisions['r||g3']._sharedConflict[0];
@@ -325,7 +325,7 @@ test('model check: rule sets and decisions are shared, a double decision is a co
   b.exchange(a);
   for (const u of [a, b]) { const x = u.st.checks.decisions['r||g3']; assert.equal(x.d, 'ok'); assert.equal(x._sharedConflict, undefined); }
   // reopened, renamed and deleted
-  b.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g1' }], dec: null });
+  b.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g1', to: null }] });
   b.act({ t: 'SET_CHECKS', v: { sets: b.st.checks.sets.map((x) => ({ ...x, name: 'All doors' })) } });
   b.exchange(a);
   assert.equal(a.st.checks.decisions['r||g1'], undefined); assert.equal(a.st.checks.sets[0].name, 'All doors');
@@ -338,6 +338,6 @@ test('model check: rule sets and decisions are shared, a double decision is a co
 test('a decision on two thousand results writes the outbox once', () => {
   let writes = 0;
   const sess = SC.createSession({ src: 'x', userId: 'u', writer: 'w', projectKey: 'P', dispatch() {}, getState: () => ({}), storage: { length: 0, key: () => null, getItem: () => null, removeItem() {}, setItem() { writes++; } } });
-  sess.note({ t: 'DECIDE_CHECKS', v: Array.from({ length: 2000 }, (_, i) => ({ k: 'r|' + i })), dec: { d: 'ok', note: '' } }, {}, null);
+  sess.note({ t: 'DECIDE_CHECKS', v: Array.from({ length: 2000 }, (_, i) => ({ k: 'r|' + i, to: { d: 'ok', note: '' } })) }, {}, null);
   assert.equal(sess.pending(), 2000); assert.equal(writes, 1);
 });
