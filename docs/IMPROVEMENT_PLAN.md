@@ -205,7 +205,7 @@ makes every cut visible and reversible.
 3. **Camera polish**: zoom-out honors the cursor (zoom-in already does, `:7251`);
    Shift+left-drag pan fallback (pan is middle-mouse-only, `:7158`); double-click =
    frame; optional inertia. The drive-forward zoom floor behavior stays.
-4. **Edges + SSAO in normal viewing** — un-gate the already-built SAOPass/OutlinePass
+4. **Edges + SSAO in normal viewing** — (2026-12-23: the SAO/Outline passes were removed, `GTAOPass` replaces them in walk mode, INTERNALS §21.67) un-gate the already-built SAOPass/OutlinePass
    behind a capability-gated quality setting (default-off first release; SAO was
    deliberately disabled for blur — re-enable opt-in, without SMAA, verified on
    batched models), and add a "shaded + edges" style. No PBR work.

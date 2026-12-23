@@ -948,3 +948,24 @@ Every state key belongs to exactly one lifecycle, and lifecycle events only touc
 - **Fault 1.** `sweepMargin` adds a Float32 slack scaled by the largest box coordinate. An element without geometry (Revit's `IfcAnnotation`) has an empty box (min +Infinity, max -Infinity), so the margin became Infinity and every pair of the building was a candidate. Now non-finite extents are ignored and empty boxes never enter the sweeps.
 - **Fault 2.** `_ccPairDismissed` fetched both elements' world triangles only to read their root box. With more elements than the detection cache holds (2,500) that evicted and re-extracted meshes on nearly every pair (8.5 million evictions in one run). The root box is now kept per element for the run (`_ccElRootBox`; dropped wherever the element's caches are dropped).
 - **Schependomlaan, 13 subcontractor IFCs, 4,977 elements:** hard run 189 s -> 1.1 s, default run 36 s -> 1.5 s; candidates 10,846,971 -> 9,277; raw clashes identical (869 and 1,005). Merged rows 542 -> 545 and 664 -> 663: the infinite margin also made all sweep keys equal, so segments were merged in file order instead of in sweep order.
+
+### 21.68 Colours and transparency as the model states them (2026-12-23)
+
+**Code reference:** `ccNormalizeIfcStyles` (called right after every `OpenModel`, serialized into the worker), `_ccPartLook`, `_hasPane` (render-style swap); test: `tests/ifc-surface-styles.test.js`.
+
+- **Reader gaps.** web-ifc 0.0.77 ignores: a material on the TYPE (common in Revit files), transparency on `IfcSurfaceStyleShading` (IFC4), a surface style listed after a curve style, presentation-layer styles, indexed colour maps. The normaliser rewrites those few lines in the open model, never in the file, before the first geometry call. A colour map gives an item its most used colour. A style per `IfcFace` is still not read.
+- **Viewer overrides.** Shaded / Rendered forced walls, slabs, railings, curtain walls, doors and more opaque, and every part of a window to glass. Now the stated colour and transparency win. Names and types decide only for a part without a style (web-ifc's opaque white), and never when the element has a stated see-through part. `IfcMember` stays solid: Revit gives mullions the curtain wall's glass material.
+- **GLB + IFC pairs.** The first geometry's colour was painted over all parts, on a material shared with other elements; material names were not read at all.
+- **Cache:** `cl:1`; older geometry caches are re-read once.
+
+### 21.69 A new file of a loaded model is a version (2026-12-23)
+
+**Code reference:** `_ccFindModelByName`, `_ccFindModelVersionOf`; tests: `tests/model-new-version.test.js`, last step of `tests/browser/model-compare.mjs`.
+
+Same name (capitals, separators and "(1)" do not count), else at least half of the elements of the larger model shared by GlobalId, or 80% by type + box: the file replaces the loaded model as its next version, with the comparison. It used to need the exact name; anything else asked "Load anyway?" and loaded a second copy. An extract of a larger model stays separate. The GLB + IFC path follows the same rule.
+
+### 21.70 Workers read the IFC from disk in blocks (2026-12-23)
+
+**Code reference:** `_reader` in `_ifcWorkerMain`; test: `tests/browser/shard-load.mjs`.
+
+A shard worker opens the `File` with `OpenModelFromCallback` + `FileReaderSync` (64 MB blocks) instead of holding a full copy of it, and the transferred buffer of the main worker is dropped once parsed. With n workers that saves about n times the file size at the peak.

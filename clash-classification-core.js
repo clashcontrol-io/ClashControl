@@ -124,12 +124,20 @@
     // key = '<typeA>:<typeB>|<storey>|<cx>,<cy>,<cz>'; the '<pair>|<storey>|'
     // prefix is built once per clash and reused for its 27 neighbour lookups.
     function _cPrefix(c){ return (c.elemAType||'') + ':' + (c.elemBType||'') + '|' + (c.elemAStorey||c.elemBStorey||'') + '|'; }
-    var buckets = {};
+    var buckets = new Map(); // '<pair>|<storey>|' -> Map(cell -> clash indices)
+    // One number per cell (exact below 2^53), a string beyond +-32 km.
+    function cellKey(x, y, z) {
+      return x > -65536 && x < 65536 && y > -65536 && y < 65536 && z > -65536 && z < 65536
+        ? ((x + 65536) * 131072 + (y + 65536)) * 131072 + (z + 65536) : x + ',' + y + ',' + z;
+    }
     var prefixes = new Array(clashes.length);
     for (var bi = 0; bi < clashes.length; bi++) {
       var cb = clashes[bi], pb = cb.point || [0,0,0];
-      var kb = (prefixes[bi] = _cPrefix(cb)) + Math.floor(pb[0]/CELL) + ',' + Math.floor(pb[1]/CELL) + ',' + Math.floor(pb[2]/CELL);
-      (buckets[kb] || (buckets[kb] = [])).push(bi);
+      var pre = _cPrefix(cb), cells = buckets.get(pre);
+      if (!cells) buckets.set(pre, cells = new Map());
+      prefixes[bi] = cells;
+      var kb = cellKey(Math.floor(pb[0]/CELL), Math.floor(pb[1]/CELL), Math.floor(pb[2]/CELL)), inCell = cells.get(kb);
+      if (inCell) inCell.push(bi); else cells.set(kb, [bi]);
     }
     var groupId = 0;
     var assigned = {};
@@ -141,7 +149,7 @@
       var cix = Math.floor(pi[0]/CELL), ciy = Math.floor(pi[1]/CELL), ciz = Math.floor(pi[2]/CELL);
       var cluster = [i];
       for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) for (var dz = -1; dz <= 1; dz++) {
-        var bucket = buckets[preI + (cix+dx) + ',' + (ciy+dy) + ',' + (ciz+dz)];
+        var bucket = preI.get(cellKey(cix+dx, ciy+dy, ciz+dz));
         if (!bucket) continue;
         for (var bj = 0; bj < bucket.length; bj++) {
           var j = bucket[bj];

@@ -329,6 +329,18 @@ try {
   const reportRows = (out.html.match(/<tr data-gid=/g) || []).length;
   check(reportRows === 5 && out.html.includes('1 added · 1 removed · 2 moved or reshaped · 1 property change') && !/<svg/i.test(out.html), `printable report: ${reportRows} element rows, the summary line, no drawn markers`);
 
+  // ── The same model under another file name is a new version, never a second copy ──
+  const dialogs = [];
+  page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+  for (const name of ['Building_MEP (1).ifc', 'export of the installations (mep) 23-12.ifc']) {
+    const v = await page.evaluate(() => window.__mc.mep()._version);
+    await page.evaluate((n) => window.__mc.load([['/__gen/mep', n]]), name);
+    await page.waitForFunction((v) => window._ccLatestState.models.length > 2 || window.__mc.mep()._version > v, v, { timeout: 120_000, polling: 200 });
+    await settle();
+    const got = await page.evaluate(() => ({ n: window._ccLatestState.models.length, v: window.__mc.mep()._version, name: window.__mc.mep().name }));
+    check(got.n === 2 && got.v === v + 1 && !dialogs.length, `"${name}" became version ${v + 1}`, JSON.stringify({ got, dialogs }));
+  }
+
   if (pageErrors.length) fail('page errors: ' + pageErrors.slice(0, 5).join(' | '));
 } catch (e) {
   fail('harness error: ' + (e && e.stack || e));

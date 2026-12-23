@@ -33,6 +33,7 @@
     "toast.couldnTRestore": "“{v1}” kon niet worden teruggezet — {v2}",
     "toast.browserStorageOverBudgetFree": "De browseropslag zit boven het budget — maak {v1} vrij van ongebruikte projecten via Instellingen → Privacy & gegevens.",
     "toast.loadingCancelled": "Laden geannuleerd.",
+    "toast.loadedAsNewVersion": "“{name}” is geladen als versie {v} van “{old}”.",
     "toast.memoryIsTightDetectionContinues": "Het geheugen is krap — de detectie gaat verder met minder caching.",
     "toast.usingBrowserEngineLocalEngine": "De browser-engine wordt gebruikt — de lokale engine kan deze regels niet uitvoeren ({reason})",
     "toast.funnelClashOne": "{n} clash gevonden",

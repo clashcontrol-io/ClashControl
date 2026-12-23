@@ -3458,7 +3458,7 @@ function startApp() {
   // cold-parse fallback — a current cache restores without reading the file.
   function _ccRestoreModelGeometry(id, cached, getEntry) {
     function cold() { return getEntry().then(_ccColdParseParkedEntry); }
-    var check = cached && (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.gr !== 1);
+    var check = cached && (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.cl !== 1 || cached.gr !== 1);
     var pre = check ? getEntry().then(function(entry) { return _ccGeoCacheLacksSpaces(cached, entry); }) : Promise.resolve(false);
     return pre.then(function(lacks) {
       if (lacks) return cold();
@@ -4582,9 +4582,11 @@ function startApp() {
     // IfcGrid) and rooms without geometry are stub elements on BOTH loader
     // paths (older worker-written caches drew them and lacked the stubs);
     // refreshed once the same way (docs/INTERNALS.md §21.49).
+    // cl:1 — colours / transparency read with ccNormalizeIfcStyles (type
+    // materials, IFC4 shading transparency); refreshed once the same way.
     // gs:1 — shared geometries stored once (geoData + md.g, see above);
     // caches without it hold pos/n8/nrm/idx on every mesh and still restore.
-    return {v:_ccGeoCacheV8Enabled()?8:7, sp:2, sem:1, xp:1, np:1, st:1, hasPsets:hasPsets, pp:propsComplete ? 1 : 0, gs:1, geoData:geoData, meshData:meshData, elData:elData, storeys:result.storeys, storeyData:result.storeyData, spatialHierarchy:result.spatialHierarchy||{}, relatedPairs:result.relatedPairs||{}, spaceBoundaries:result.spaceBoundaries||null, gr:1, gridAxes:result.gridAxes||null, stats:result.stats};
+    return {v:_ccGeoCacheV8Enabled()?8:7, sp:2, sem:1, xp:1, np:1, st:1, cl:1, hasPsets:hasPsets, pp:propsComplete ? 1 : 0, gs:1, geoData:geoData, meshData:meshData, elData:elData, storeys:result.storeys, storeyData:result.storeyData, spatialHierarchy:result.spatialHierarchy||{}, relatedPairs:result.relatedPairs||{}, spaceBoundaries:result.spaceBoundaries||null, gr:1, gridAxes:result.gridAxes||null, stats:result.stats};
   }
 
 
@@ -4813,7 +4815,7 @@ function startApp() {
   // of re-parsing every older cache.
   function _ccGeoCacheLacksSpaces(cached, entry) {
     if (!cached || !entry || !entry.buffer) return false;
-    if (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1) return true;
+    if (cached.sp !== 2 || cached.sem !== 1 || cached.xp !== 1 || cached.np !== 1 || cached.st !== 1 || cached.cl !== 1) return true;
     return cached.gr !== 1 && _ccIfcHasBytes(entry.buffer, 'IFCGRIDAXIS(');
   }
   // Whether an IFC-SPF buffer contains `word` (ASCII), scanned as bytes.
@@ -5720,6 +5722,127 @@ function startApp() {
         n++;
       }
     }
+    return n;
+  }
+
+  // ── Surface styles web-ifc does not read (docs/INTERNALS.md §21.68) ──
+  // Rewrites the few lines concerned in the OPEN MODEL (never the file) before
+  // the first geometry call, so instances, mapped items and shards all follow.
+  // Shared by the worker and the main-thread fallback.
+  function ccNormalizeIfcStyles(api, modelID) {
+    var T = { SHADING: 846575682, RENDERING: 1878645084, SURFACE: 1300840506, STYLED: 3958052878, ASSIGN: 2417041796,
+      REL_MAT: 2655215786, REL_TYPE: 781010003, LAYER: 1304840413, COLMAP: 3570813810, CURVE: 3800577675, RGB: 776857604 };
+    var MAX_SCAN = 50000; // styled items read one by one (~10 us each)
+    var n = { transparency: 0, mixed: 0, typeMaterial: 0, layer: 0, colourMap: 0 };
+    function ids(t) { var out = []; try { var v = api.GetLineIDsWithType(modelID, t); for (var i = 0; i < v.size(); i++) out.push(v.get(i)); } catch (e) {} return out; }
+    function raw(id) { return api.GetRawLineData(modelID, id); }
+    function ref(id) { return { type: 5, value: id }; }
+    // Reals are read as { value: text } but written from internalValue.
+    function wr(a) {
+      if (Array.isArray(a)) return a.map(wr);
+      if (!a || a.type !== 4) return a;
+      var v = parseFloat(a.value);
+      return { type: 4, value: v, internalValue: v };
+    }
+    function put(id, type, args) { api.WriteRawLineData(modelID, { ID: id, type: type, arguments: wr(args) }); }
+    function num(a) { return a && a.value != null ? parseFloat(a.value) : 0; }
+    function isSurface(a) { return !!(a && a.type === 5 && api.GetLineType(modelID, a.value) === T.SURFACE); }
+    function step(fn) { try { fn(); } catch (e) { console.warn('[IFC] style normalisation step skipped:', e && e.message || e); } }
+    // IFC4 states transparency on IfcSurfaceStyleShading too; the reader only
+    // takes it from IfcSurfaceStyleRendering. The surface style gets a
+    // rendering twin of its shading (a line's type cannot be changed in place).
+    step(function() {
+      var twin = {}, any = false, next = api.GetMaxExpressID(modelID) + 1;
+      ids(T.SHADING).forEach(function(id) {
+        var a = raw(id).arguments;
+        if (!(num(a[1]) > 0)) return;
+        put(next, T.RENDERING, [a[0], a[1], null, null, null, null, null, null, { type: 3, value: 'NOTDEFINED' }]);
+        twin[id] = next++; any = true;
+      });
+      if (any) ids(T.SURFACE).forEach(function(id) {
+        var a = raw(id).arguments, hit = false;
+        var list = (a[2] || []).map(function(r) { if (r && twin[r.value]) { hit = true; return ref(twin[r.value]); } return r; });
+        if (hit) { a[2] = list; put(id, T.SURFACE, a); n.transparency++; }
+      });
+    });
+    // A curve / fill / text style listed before the surface style coloured the
+    // solid: keep the surface styles only.
+    function surfaceFirst(id, type, at) {
+      var a = raw(id).arguments, list = a[at];
+      if (!Array.isArray(list) || list.length < 2 || isSurface(list[0])) return;
+      var surf = list.filter(isSurface);
+      if (!surf.length) return;
+      a[at] = surf; put(id, type, a); n.mixed++;
+    }
+    var assigns = ids(T.ASSIGN), styled = null;
+    step(function() { assigns.forEach(function(id) { surfaceFirst(id, T.ASSIGN, 0); }); });
+    step(function() {
+      if (assigns.length || !ids(T.CURVE).length) return;
+      styled = ids(T.STYLED);
+      if (styled.length <= MAX_SCAN) styled.forEach(function(id) { surfaceFirst(id, T.STYLED, 1); });
+    });
+    // A material on the TYPE applies to every occurrence without its own.
+    step(function() {
+      var own = {}, rels = ids(T.REL_MAT).map(function(id) {
+        var a = raw(id).arguments;
+        (a[4] || []).forEach(function(r) { if (r && r.type === 5) own[r.value] = 1; });
+        return { id: id, a: a };
+      });
+      var occ = {}, any = false;
+      ids(T.REL_TYPE).forEach(function(id) {
+        var a = raw(id).arguments, t = a[5] && a[5].value;
+        if (!t || !own[t]) return;
+        (a[4] || []).forEach(function(r) { if (r && r.type === 5 && !own[r.value]) { (occ[t] = occ[t] || []).push(r); any = true; } });
+      });
+      if (!any) return;
+      rels.forEach(function(rel) {
+        var add = [];
+        rel.a[4].forEach(function(r) { if (r && occ[r.value]) { add = add.concat(occ[r.value]); delete occ[r.value]; } });
+        if (!add.length) return;
+        rel.a[4] = rel.a[4].concat(add); put(rel.id, T.REL_MAT, rel.a); n.typeMaterial += add.length;
+      });
+    });
+    // Layer styles and indexed colour maps become plain styled items for
+    // items without a style of their own.
+    step(function() {
+      var layers = ids(T.LAYER), maps = ids(T.COLMAP);
+      if (!layers.length && !maps.length) return;
+      styled = styled || ids(T.STYLED);
+      if (styled.length > MAX_SCAN) return;
+      var has = {}, next = api.GetMaxExpressID(modelID) + 1;
+      styled.forEach(function(id) { var it = raw(id).arguments[0]; if (it && it.value) has[it.value] = 1; });
+      function give(item, styles) {
+        if (!item || has[item]) return false;
+        has[item] = 1;
+        var list = styles;
+        if (assigns.length) { put(next, T.ASSIGN, [styles]); list = [ref(next++)]; }
+        put(next++, T.STYLED, [ref(item), list, null]);
+        return true;
+      }
+      layers.forEach(function(id) {
+        var a = raw(id).arguments, surf = (a[7] || []).filter(isSurface);
+        if (!surf.length) return;
+        (a[2] || []).forEach(function(it) {
+          if (!it || it.type !== 5) return;
+          var a1 = raw(it.value).arguments; // a whole representation: its items
+          var items = Array.isArray(a1[3]) && a1[0] && a1[0].type === 5 && a1.length === 4 ? a1[3] : [it];
+          items.forEach(function(x) { if (x && x.type === 5 && give(x.value, surf)) n.layer++; });
+        });
+      });
+      // One colour per item: the one most faces use.
+      maps.forEach(function(id) {
+        var a = raw(id).arguments, cols = raw(a[2].value).arguments[0], cnt = {}, best = 0;
+        if (has[a[0].value]) return;
+        (a[3] || []).forEach(function(ix) { var k = parseInt(ix.value, 10); cnt[k] = (cnt[k] || 0) + 1; if (!best || cnt[k] > cnt[best]) best = k; });
+        var c = cols && cols[(best || 1) - 1];
+        if (!c) return;
+        var rgb = next++, sh = next++, st = next++;
+        put(rgb, T.RGB, [null, c[0], c[1], c[2]]);
+        put(sh, T.RENDERING, [ref(rgb), { type: 4, value: a[1] ? 1 - num(a[1]) : 0 }, null, null, null, null, null, null, { type: 3, value: 'NOTDEFINED' }]);
+        put(st, T.SURFACE, [null, { type: 3, value: 'BOTH' }, [ref(sh)]]);
+        if (give(a[0].value, [ref(st)])) n.colourMap++;
+      });
+    });
     return n;
   }
 
@@ -6950,6 +7073,24 @@ function startApp() {
   // had its own matCache, so loading the same file twice doubled the material
   // count; loading N different models multiplied it by N. See issue #572.
   if (!window._ccSharedMatCache) window._ccSharedMatCache = {};
+  // How a render style draws one source material. What the model states wins:
+  // its colour, and its transparency on any element type (glass walls,
+  // railings, curtain walls). Names and types only decide for a part without
+  // a style (pure opaque white, web-ifc's default). A mullion is never see-
+  // through: Revit gives it the curtain wall's one glass material.
+  var _CC_GLASS_RE = /glass|glas\b|glazing|fenst|vitrage|vitro|verre|vetro|beglazing|kristal/i;
+  var _CC_OPAQUE_RE = /steel|metal|alum|copper|brass|iron|zinc|concrete|beton|brick|masonry|wood|timber|stone|gypsum|plaster|insul/i;
+  var _CC_FRAME_RE = /^Ifc(Member|CurtainWall|Beam|Column|Pile|Footing|Wall|Slab|Roof|Stair|Ramp|Covering|Railing|Rail|Door|BuildingElementProxy)/i;
+  function _ccPartLook(src, ifcType, matName, hasPane) {
+    var type = ifcType || '', name = matName || '', c = src && src.color;
+    var a = src && src.transparent && src.opacity != null ? src.opacity : 1;
+    if (a < 0.99) return /^IfcMember/i.test(type) ? { opacity: 1, guessed: false } : { opacity: a, guessed: false };
+    if (hasPane) return { opacity: 1, guessed: false };
+    var styled = !!c && !(c.r > 0.999 && c.g > 0.999 && c.b > 0.999);
+    var glass = _CC_GLASS_RE.test((src && src.name) || '') ||
+      (!styled && !_CC_FRAME_RE.test(type) && (_CC_GLASS_RE.test(name) || (/^IfcWindow|curtain.panel/i.test(type) && !_CC_OPAQUE_RE.test(name))));
+    return glass ? { opacity: 0.25, guessed: true } : { opacity: 1, guessed: false };
+  }
   function _ccGetSharedPhongMat(r, g, b, a) {
     if (!window._ccSharedMatCache) window._ccSharedMatCache = {};
     var key = r.toFixed(3)+','+g.toFixed(3)+','+b.toFixed(3)+','+a.toFixed(3);
@@ -7121,6 +7262,7 @@ function startApp() {
       _lmark('WASM ready');
       if(onProgress) onProgress('Opening your file 20%');
       var modelID = api.OpenModel(new Uint8Array(buffer), {USE_FAST_BOOLS: true});
+      ccNormalizeIfcStyles(api, modelID);
       _lmark('Model open');
 
       if(onProgress) onProgress('Reading storeys, materials \u0026 properties 25%');
@@ -7597,7 +7739,11 @@ function startApp() {
       // itself (each reads its own copy) instead of a transferred buffer.
       var _shard = e.data.shard || null;
       var _aux = !!(_shard && _shard.k > 0);
-      var _bufP = buf ? Promise.resolve(buf) : (e.data.file ? e.data.file.arrayBuffer() : Promise.reject(new Error('no input')));
+      // Given the File, the parser pulls it from disk in blocks (64 MB): no
+      // worker ever holds the whole file next to its parsed form.
+      var _file = buf ? null : (e.data.file || null), _reader = _file && self.FileReaderSync ? new self.FileReaderSync() : null;
+      var _fileSize = buf ? buf.byteLength : (_file ? _file.size : 0);
+      var _bufP = buf ? Promise.resolve(buf) : (_reader ? Promise.resolve(null) : (_file ? _file.arrayBuffer() : Promise.reject(new Error('no input'))));
       // Progressive preview (flag progressivePreview, set by the caller):
       // geometry buffers are TRANSFERRED to the main thread in ordered
       // 'geo' batches while the stream runs, instead of all at once in the
@@ -7658,7 +7804,11 @@ function startApp() {
         buf = parts[1];
         mark('WASM ready');
         progress('Opening your file 20%');
-        var modelID = api.OpenModel(new Uint8Array(buf), {USE_FAST_BOOLS: true});
+        var modelID = buf ? api.OpenModel(new Uint8Array(buf), {USE_FAST_BOOLS: true})
+          : api.OpenModelFromCallback(function(off, size) { return new Uint8Array(_reader.readAsArrayBuffer(_file.slice(off, off + size))); }, {USE_FAST_BOOLS: true});
+        if (modelID < 0) throw new Error('unsupported IFC schema');
+        buf = null; // parsed: the source bytes are not needed any more
+        ccNormalizeIfcStyles(api, modelID);
         mark('Model open');
 
         progress('Reading storeys, materials \u0026 properties 25%');
@@ -7712,7 +7862,7 @@ function startApp() {
 
         var _tGetGeo = 0, _tDeinterleave = 0, _tProps = 0;
 
-        var _estTotal = Math.max(500, Math.round(buf.byteLength / 500 / (_shard ? _shard.n : 1)));
+        var _estTotal = Math.max(500, Math.round(_fileSize / 500 / (_shard ? _shard.n : 1)));
         var _streamCount = 0;
 
         // Sharded: the global element order, this shard's slice, and the
@@ -8073,7 +8223,7 @@ function startApp() {
           geoUnique:_geoUnique, geoReused:_geoReused,
           storeys:Object.keys(allStoreys).sort(), storeyData:storeyData,
           spatialHierarchy:spatialHierarchy,
-          relatedPairs:relatedPairs, fileSize:buf.byteLength, phases:phases,
+          relatedPairs:relatedPairs, fileSize:_fileSize, phases:phases,
           streamSub:streamSub, shard:shardInfo}, xfer);
         if (_aux) { try { api.CloseModel(modelID); } catch (_cE) {} return; } // geometry only: no lazy props
 
@@ -8125,6 +8275,7 @@ function startApp() {
       + 'var _ccIfcNonPhysical=' + _ccIfcNonPhysical.toString() + ';\n'
       + 'var _ccIfcNonPhysicalNoteIds=' + _ccIfcNonPhysicalNoteIds.toString() + ';\n'
       + 'var _ccIfcStubIds=' + _ccIfcStubIds.toString() + ';\n'
+      + 'var ccNormalizeIfcStyles=' + ccNormalizeIfcStyles.toString() + ';\n'
       + 'var ccSpacePlacementFix=' + ccSpacePlacementFix.toString() + ';\n'
       + 'var extractStoreys=' + extractStoreys.toString() + ';\n'
       + 'var extractSpatialHierarchy=' + extractSpatialHierarchy.toString() + ';\n'
@@ -9185,20 +9336,16 @@ function startApp() {
     var arr = pos.array;
     var e = ver === undefined ? null : _ccVertexSampleCache.get(pos);
     if (e && e.v === ver && e.a === arr && e.n === pos.count) return e.h;
-    var s1 = 2166136261, s2 = 5381;
-    function num(v) {
-      v = Math.round(v * 10000) | 0;
+    // No closure over s1 / s2: captured variables live on the heap, which made
+    // this loop several times slower. Every vertex, not a sample: a reloaded
+    // model version keeps the smart re-run memory (REPLACE_MODEL), so any
+    // edited vertex must read as changed. Hashed once per attribute version.
+    var s1 = 2166136261, s2 = 5381, n3 = pos.count * 3, v;
+    var plain = !pos.isInterleavedBufferAttribute && pos.itemSize === 3 && arr && arr.length >= n3;
+    for (var i = 0; i < n3; i++) {
+      v = Math.round((plain ? arr[i] : i % 3 === 0 ? pos.getX(i / 3) : i % 3 === 1 ? pos.getY(i / 3 | 0) : pos.getZ(i / 3 | 0)) * 10000) | 0;
       s1 = Math.imul(s1 ^ v, 16777619);
       s2 = (Math.imul(s2, 33) + v) | 0;
-    }
-    // Every vertex (not a sample): a reloaded model version keeps the smart
-    // re-run memory (REPLACE_MODEL), so an element edited between sampled
-    // vertices must still read as changed. Hashed once per attribute version
-    // (cache below), so repeated runs cost nothing extra.
-    if (!pos.isInterleavedBufferAttribute && pos.itemSize === 3 && arr && arr.length >= pos.count * 3) {
-      for (var ai = 0, an = pos.count * 3; ai < an; ai++) num(arr[ai]);
-    } else {
-      for (var vi = 0; vi < pos.count; vi++) { num(pos.getX(vi)); num(pos.getY(vi)); num(pos.getZ(vi)); }
     }
     var h = [s1 | 0, s2 | 0];
     if (ver !== undefined) _ccVertexSampleCache.set(pos, { v: ver, a: arr, n: pos.count, h: h });
@@ -24545,7 +24692,7 @@ function startApp() {
       var clsFp = cls ? Object.keys(cls).map(function(v){
         var g=cls[v]; return v+':'+Object.keys(g||{}).length;
       }).join('|') : '';
-      var skipKey = hiddenKeys.join(',') + '@@' + clsFp;
+      var skipKey = hiddenKeys.join(',') + '  function ccSpacePlacementFix(api, modelID, spaceId, box, tf, memo) {' + clsFp;
       if(lastHiddenRef.current === skipKey) return;
       lastHiddenRef.current = skipKey;
       if(!cls||!hiddenKeys.length){
@@ -25022,7 +25169,29 @@ function startApp() {
         var p = obj.parent;
         while (p && !(p.userData && p.userData.modelId)) p = p.parent;
         var m = p ? _modelsById[p.userData.modelId] : null;
-        return (m && _ccEidTypeMap(m).get(String(obj.userData.expressId))) || '';
+        return (m && _ccEidTypeMap(m).get(String(_eidOf(obj)))) || '';
+      }
+      // Instances share one geometry, so the first speaks for all; a batch
+      // mixes elements and has no type.
+      function _eidOf(obj) {
+        var u = obj.userData;
+        return u.expressId != null ? u.expressId : (obj.isInstancedMesh && u.instanceExprIds ? u.instanceExprIds[0] : null);
+      }
+      // Elements with a stated see-through part: their other parts (a white
+      // window frame) are as opaque as the model says, never guessed glass.
+      var _paneEls = null;
+      function _hasPane(obj) {
+        if (!_paneEls) {
+          _paneEls = new Set();
+          S._meshList.forEach(function(o) {
+            var g = S._isGhostMat && S._isGhostMat(o.material) && S._ghostOrigOf ? S._ghostOrigOf(o) : null;
+            var q = o.userData._origMaterial || g || o.material;
+            if (Array.isArray(q) || !q || !q.transparent || !(q.opacity < 0.99) || o.userData._ccSpace) return;
+            var u = o.userData, root = o.parent && o.parent.uuid;
+            (u.expressId != null ? [u.expressId] : u.instanceExprIds || u.batchExprIds || []).forEach(function(id) { _paneEls.add(root + ':' + id); });
+          });
+        }
+        return _paneEls.has((obj.parent && obj.parent.uuid) + ':' + _eidOf(obj));
       }
 
       // ── Materials per render style ──  See docs/INTERNALS.md § 21.11
@@ -25099,17 +25268,7 @@ function startApp() {
         } else if (style === 'standard') {
           // Hidden Line — shared Lambert + glass.  See docs/INTERNALS.md § 21.39
           _disposeEdges(obj);
-          var _hlMatName  = (obj.userData._ifcMaterial || '').toLowerCase();
-          var _hlType     = _typeOf(obj);
-          var _hlOpaque   = /steel|metal|alum|copper|brass|iron|zinc|concrete|beton|brick|masonry|wood|timber|stone|gypsum|plaster|insul/.test(_hlMatName);
-          var _hlHardFrame = /^Ifc(Member|CurtainWall|Beam|Column|Pile|Footing|Wall|Slab|Roof|Stair|Ramp|Covering|Railing|Rail)/i.test(_hlType);
-          var _hlSoftFrame = /^Ifc(Door|BuildingElementProxy)/i.test(_hlType);
-          var _hlGlass = !_hlHardFrame && (
-            /glass|glas\b|glazing|fenst|vitrage|vitro|verre|vetro|beglazing|kristal/i.test(_hlMatName)
-            || (/^IfcWindow|curtain.panel/i.test(_hlType))
-            || (/^IfcWindow/i.test(_hlType) && origRef.transparent && origRef.opacity < 0.5)
-            || (!_hlOpaque && !_hlSoftFrame && origRef.transparent && origRef.opacity < 0.3)
-          );
+          var _hlGlass = _ccPartLook(origRef, _typeOf(obj), obj.userData._ifcMaterial, _hasPane(obj)).opacity < 0.6;
           if (_hlGlass) {
             mat = cache.standardGlass || (cache.standardGlass = new THREE.MeshBasicMaterial({
               color: light ? 0xd0e8f5 : 0x405668,
@@ -25122,43 +25281,15 @@ function startApp() {
         } else if (style === 'shaded') {
           _disposeEdges(obj);
           if (!cache.shaded) {
-            var _shMatName = (obj.userData._ifcMaterial || '').toLowerCase();
-            var _shType = _typeOf(obj);
-            var _shOpaque = /steel|metal|alum|copper|brass|iron|zinc|concrete|beton|brick|masonry|wood|timber|stone|gypsum|plaster|insul/.test(_shMatName);
-            // Hard frame types: ALWAYS opaque — type beats material name.
-            // Revit often assigns "Glass" material to mullions (IfcMember) because
-            // the curtain wall shares one material for all sub-components.
-            var _shHardFrame = /^Ifc(Member|CurtainWall|Beam|Column|Pile|Footing|Wall|Slab|Roof|Stair|Ramp|Covering|Railing|Rail)/i.test(_shType);
-            // Soft frame types: opaque by default but glass if material explicitly says so.
-            var _shSoftFrame = /^Ifc(Door|BuildingElementProxy)/i.test(_shType);
-            var _shNameGlass = /glass|glas\b|glazing|fenst|vitrage|vitro|verre|vetro|beglazing|kristal/i.test(_shMatName)
-              || /^IfcWindow|curtain.panel/i.test(_shType);
-            // Build a styled Lambert from ONE source sub-material. For multi-material
-            // meshes (per-face-group curtain walls: mullion + glass pane in one mesh)
-            // each group keeps its OWN colour/alpha — the per-group transparency tells
-            // glass from frame, so the pane no longer inherits the mullion material.
-            var _isArrSh = Array.isArray(orig);
+            // One Lambert per source sub-material: in a multi-material mesh
+            // (live-link curtain wall: mullion + pane) each group keeps its own.
+            var _isArrSh = Array.isArray(orig), _shType = _typeOf(obj), _shMatName = _isArrSh ? '' : obj.userData._ifcMaterial;
             function _mkShaded(src){
-              var srcCol = src && src.color ? src.color : origRef.color;
-              var srcTransp = !!(src && src.transparent);
-              var srcOpac = src && src.opacity != null ? src.opacity : 1.0;
-              var srcNameGlass = !!(src && src.name && /glass|glas\b|glazing|fenst|vitrage|vitro|verre|vetro|beglazing|kristal/i.test(src.name));
-              // For multi-material meshes: use a strict opacity threshold so opaque
-              // wall/slab groups that happen to have transparent=true aren't ghosted.
-              // For single-material meshes the element-level IFC type/name hints are safe.
-              var _g = !_shHardFrame && (
-                (_isArrSh ? (srcTransp && srcOpac < 0.25) || srcNameGlass
-                          : (srcTransp && srcOpac < 0.6))
-                || (!_isArrSh && _shNameGlass)
-                || (!_isArrSh && !_shOpaque && !_shSoftFrame && srcTransp && srcOpac < 0.3)
-              );
-              var _fo = !_g && (_shHardFrame || _shSoftFrame || _shOpaque);
+              var look = _ccPartLook(src || origRef, _shType, _shMatName, _hasPane(obj)), see = look.opacity < 1;
               return new THREE.MeshLambertMaterial({
-                color: _g ? new THREE.Color(0xbfe8ff) : (srcCol ? srcCol.clone() : origColor.clone()),
-                transparent: _g ? true : (_fo ? false : srcTransp),
-                opacity: _g ? 0.25 : (_fo ? 1.0 : srcOpac),
-                depthWrite: _g ? false : true,
-                side: _g ? THREE.DoubleSide : THREE.FrontSide
+                color: look.guessed ? new THREE.Color(0xbfe8ff) : ((src && src.color) || origColor).clone(),
+                transparent: see, opacity: look.opacity, depthWrite: !see,
+                side: see ? THREE.DoubleSide : THREE.FrontSide
               });
             }
             cache.shaded = _isArrSh ? orig.map(_mkShaded) : _mkShaded(origRef);
@@ -25170,11 +25301,6 @@ function startApp() {
             // Rendered style — IFC colour respected.  See docs/INTERNALS.md § 21.40
             var _matName = (obj.userData._ifcMaterial || '').toLowerCase();
             var _rdType = _typeOf(obj);
-            var _rdHardFrame = /^Ifc(Member|CurtainWall|Beam|Column|Pile|Footing|Wall|Slab|Roof|Stair|Ramp|Covering|Railing|Rail)/i.test(_rdType);
-            var _rdSoftFrame = /^Ifc(Door|BuildingElementProxy)/i.test(_rdType);
-            var _rdOpaqueMat = /steel|metal|alum|copper|brass|iron|zinc|concrete|beton|brick|masonry|wood|timber|stone|gypsum|plaster|insul/.test(_matName);
-            var _rdNameGlass = /glass|glas\b|glazing|fenst|vitrage|vitro|verre|vetro|beglazing|kristal/i.test(_matName)
-              || /^IfcWindow|curtain.panel/i.test(_rdType);
             // PBR roughness/metalness keys off the element-wide material name.
             var _rdBaseR = 0.85, _rdBaseM = 0.0;
             if (/steel|metal|alum|copper|brass|iron|zinc/.test(_matName)) { _rdBaseR = 0.25; _rdBaseM = 0.9; }
@@ -25187,28 +25313,13 @@ function startApp() {
             // mullion vs. glass-pane materials (see shaded branch for rationale).
             var _isArrRd = Array.isArray(orig);
             function _mkRendered(src){
-              var srcCol = src && src.color ? src.color : origRef.color;
-              var srcTransp = !!(src && src.transparent);
-              var srcOpac = src && src.opacity != null ? src.opacity : 1.0;
-              var srcNameGlass = !!(src && src.name && /glass|glas\b|glazing|fenst|vitrage|vitro|verre|vetro|beglazing|kristal/i.test(src.name));
-              // Same conservative threshold as shaded: strict < 0.25 for per-group
-              // detection so opaque wall groups with transparent=true stay solid.
-              var _g = !_rdHardFrame && (
-                (_isArrRd ? (srcTransp && srcOpac < 0.25) || srcNameGlass
-                          : (srcTransp && srcOpac < 0.6))
-                || (!_isArrRd && _rdNameGlass)
-                || (!_isArrRd && !_rdSoftFrame && srcTransp && srcOpac < 0.5)
-              );
-              var _r = _g ? 0.05 : _rdBaseR;
-              var _fo = !_g && (_rdHardFrame || _rdSoftFrame || _rdOpaqueMat);
+              var look = _ccPartLook(src || origRef, _rdType, _isArrRd ? '' : _matName, _hasPane(obj)), see = look.opacity < 1, pane = look.opacity < 0.6;
               return new THREE.MeshStandardMaterial({
-                color: srcCol ? srcCol.clone() : origColor.clone(),
-                roughness: _r, metalness: _g ? 0.0 : _rdBaseM,
+                color: ((src && src.color) || origColor).clone(),
+                roughness: pane ? 0.05 : _rdBaseR, metalness: pane ? 0.0 : _rdBaseM,
                 envMapIntensity: 0.85,
-                transparent: _g ? true : (_fo ? false : srcTransp),
-                opacity: _g ? Math.min(0.35, srcOpac > 0.05 ? srcOpac : 0.25) : (_fo ? 1.0 : srcOpac),
-                depthWrite: _g ? false : true,
-                side: _g ? THREE.DoubleSide : THREE.FrontSide
+                transparent: see, opacity: look.opacity, depthWrite: !see,
+                side: see ? THREE.DoubleSide : THREE.FrontSide
               });
             }
             cache.rendered = _isArrRd ? orig.map(_mkRendered) : _mkRendered(origRef);
@@ -27053,38 +27164,13 @@ function startApp() {
     return getIfcAPI().then(function(api) {
       if (onProgress) onProgress('Parsing IFC metadata…');
       var modelID = api.OpenModel(new Uint8Array(buffer));
+      ccNormalizeIfcStyles(api, modelID);
 
       var storeyResult = extractStoreys(api, modelID);
       var spatialHierarchy = extractSpatialHierarchy(api, modelID);
 
       var propMap = buildPropertyMap(api, modelID);
-      var matMap = {};
-      try {
-        var matRelIds = api.GetLineIDsWithType(modelID, IFC.IFCRELASSOCIATESMATERIAL);
-        for (var mi = 0; mi < matRelIds.size(); mi++) {
-          try {
-            var matRel = api.GetLine(modelID, matRelIds.get(mi));
-            var matName = '';
-            var rm = matRel.RelatingMaterial;
-            if (rm) {
-              if (rm.type === IFC.IFCMATERIALLAYERSETUSAGE || rm.type === IFC.IFCMATERIALLAYERSET) {
-                var ls = rm.type === IFC.IFCMATERIALLAYERSETUSAGE ? api.GetLine(modelID, rm.ForLayerSet.value) : rm;
-                if (ls.MaterialLayers) {
-                  var names = [];
-                  for (var li = 0; li < ls.MaterialLayers.length; li++) {
-                    var layer = api.GetLine(modelID, ls.MaterialLayers[li].value);
-                    if (layer.Material) { var mm = api.GetLine(modelID, layer.Material.value); names.push(safeStr(mm.Name)); }
-                  }
-                  matName = names.filter(Boolean).join(' / ');
-                }
-              } else { matName = safeStr(rm.Name); }
-            }
-            if (matName && matRel.RelatedObjects) {
-              matRel.RelatedObjects.forEach(function(ro) { matMap[ro.value || ro] = matName; });
-            }
-          } catch (e2) {}
-        }
-      } catch (e) {}
+      var matMap = buildMaterialMap(api, modelID);
 
       var relatedPairs = {};
       try {
@@ -27113,10 +27199,16 @@ function startApp() {
       try {
         api.StreamAllMeshes(modelID, function(ifcMesh) {
           elementIds.push(ifcMesh.expressID);
-          if (ifcMesh.geometries.size() > 0) {
-            var c = ifcMesh.geometries.get(0).color;
-            if (c) colorByExpressId[ifcMesh.expressID] = {r:c.x, g:c.y, b:c.z, a:c.w};
+          // Only an element in ONE colour: a window's frame colour must not
+          // cover its glass (the GLB keeps its own colours then).
+          var c0 = null, one = true;
+          for (var ci = 0; ci < ifcMesh.geometries.size() && one; ci++) {
+            var c = ifcMesh.geometries.get(ci).color;
+            if (!c) one = false;
+            else if (!c0) c0 = {r:c.x, g:c.y, b:c.z, a:c.w};
+            else one = c.x === c0.r && c.y === c0.g && c.z === c0.b && c.w === c0.a;
           }
+          if (c0 && one) colorByExpressId[ifcMesh.expressID] = c0;
         });
       } catch (e) {}
 
@@ -27269,12 +27361,10 @@ function startApp() {
 
       var ifcCol = ifcMeta.colorByExpressId && ifcMeta.colorByExpressId[eid];
       if (ifcCol) {
-        var col = new THREE.Color(ifcCol.r, ifcCol.g, ifcCol.b);
-        elMeshes.forEach(function(m) {
-          m.material.color.copy(col);
-          m.material.opacity = ifcCol.a < 0.99 ? ifcCol.a : 1;
-          m.material.transparent = ifcCol.a < 0.99;
-        });
+        // A material of its own colour, never the GLB's one repainted: that is
+        // shared by every element of the same GLB material.
+        var ifcMat = _ccGetSharedPhongMat(ifcCol.r, ifcCol.g, ifcCol.b, ifcCol.a);
+        elMeshes.forEach(function(m) { if (!m.material.vertexColors) m.material = ifcMat; });
       }
 
       var box = new THREE.Box3();
@@ -27542,39 +27632,48 @@ function startApp() {
 
   // ── Model Sidebar ──────────────────────────────────────────────
 
-  function _checkModelOverlap(newElements, existingModels) {
-    var newBox = new THREE.Box3();
-    newElements.forEach(function(el) { if (el.box && !el.box.isEmpty()) newBox.union(el.box); });
-    if (newBox.isEmpty()) return null;
-    var newSize = newBox.getSize(new THREE.Vector3());
-    var newVol = newSize.x * newSize.y * newSize.z;
-    if (newVol < 0.001) return null;
-    var newDisc; // classified only when a near-total overlap needs it (a full pass over the elements)
-    var newCount = newElements.length;
-    for (var mi = 0; mi < existingModels.length; mi++) {
-      var em = existingModels[mi];
-      var exBox = new THREE.Box3();
-      (em.elements||[]).forEach(function(el) { if (el.box && !el.box.isEmpty()) exBox.union(el.box); });
-      if (exBox.isEmpty()) continue;
-      var intersection = newBox.clone().intersect(exBox);
-      if (intersection.isEmpty()) continue;
-      var intSize = intersection.getSize(new THREE.Vector3());
-      var intVol = intSize.x * intSize.y * intSize.z;
-      if (intVol / newVol > 0.85) {
-        // Only warn if the models are also from the same discipline and have similar
-        // element counts — different-discipline models from the same building share
-        // the same spatial extent by design and are not duplicates.
-        var exCount = (em.elements||[]).length;
-        var countRatio = exCount > 0 ? Math.min(newCount, exCount) / Math.max(newCount, exCount) : 0;
-        if (newDisc === undefined) newDisc = detectDiscipline(newElements);
-        var exDisc = detectDiscipline(em.elements||[]);
-        if (newDisc === exDisc && countRatio > 0.6) {
-          var msg = 'This model covers the same area as "' + em.name + '". If these are the same building loaded twice, the second copy duplicates every IFC element — at scale this can OOM the browser (>4 GB heap is common). Clash detection between them will also produce an extreme number of false positives.\n\nLoad anyway?';
-          return { warn: 'Warning: this model covers the same area as "' + em.name + '" — clash detection between them will produce an extremely large number of results and may use excessive memory.', confirm: msg, dupOf: em.id };
-        }
-      }
+  // The loaded model a new file is a version of, or null: the same name
+  // (capitals, separators and a "(1)" suffix do not count), else
+  // at least half of the elements of the LARGER of the two are the same ones
+  // (IFC GlobalId, or type + box for exports that renew their GlobalIds). An
+  // extract of a bigger model (one trade, one storey, only the fire walls)
+  // stays a model of its own, and so does another discipline on the same spot.
+  function _ccFindModelByName(name, models) {
+    // "Fire Walls", "fire_walls" and "fire-walls (1)" are one file name.
+    function norm(n) { return String(n || '').toLowerCase().replace(/\s*\(\d+\)$/, '').replace(/[\s_-]+/g, ' ').trim(); }
+    var key = norm(name);
+    return models.find(function(m) { return m.name === name; }) || (key && models.find(function(m) { return norm(m.name) === key; })) || null;
+  }
+  function _ccFindModelVersionOf(name, elements, models) {
+    var byName = _ccFindModelByName(name, models);
+    if (byName) return byName;
+    function keys(els, box) {
+      var out = new Set();
+      els.forEach(function(el) {
+        var p = el.props || {}, b = el.box;
+        if (!box) { if (p.globalId) out.add(p.globalId); return; }
+        if (!b || !(b.min.x <= b.max.x)) return;
+        out.add((p.ifcType || '') + [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(function(v) { return Math.round(v * 100); }).join());
+      });
+      return out;
     }
-    return null;
+    function share(a, b) {
+      var n = 0, max = Math.max(a.size, b.size);
+      if (max && Math.min(a.size, b.size) >= max / 2) a.forEach(function(k) { if (b.has(k)) n++; });
+      return max ? n / max : 0;
+    }
+    var mine = [keys(elements, false), keys(elements, true)], best = null, bestShare = 0;
+    models.forEach(function(m) {
+      var els = m.elements || [];
+      if (!els.length) return;
+      var v = share(mine[0], keys(els, false));
+      if (v < 0.5) { v = share(mine[1], keys(els, true)); if (v < 0.8) v = 0; }
+      if (v > bestShare) { bestShare = v; best = m; }
+    });
+    return best;
+  }
+  function _ccToastNewVersion(old, name) {
+    if (window._ccToast && old.name !== name) window._ccToast(_cc_t('toast.loadedAsNewVersion', '“{name}” is loaded as version {v} of “{old}”.', { name: name, v: (old._version || 1) + 1, old: old.name }), 'success');
   }
 
   // Clash-discipline policy — clash-discipline-core.js (loaded as a plain
@@ -28660,26 +28759,23 @@ function startApp() {
                     console.groupEnd();
                   }());
                   consoleElementProfile(base, _loadType, result.elements);
-                  var _overlapWarn = _checkModelOverlap(result.elements, s.models);
-                  if (_overlapWarn && typeof _overlapWarn === 'object') {
-                    if (!confirm(_overlapWarn.confirm)) {
-                      // User declined the duplicate load — bail before adding to state.
-                      setErr('Duplicate model load cancelled.');
-                      return;
-                    }
-                    setErr(_overlapWarn.warn);
-                  } else if (_overlapWarn) {
-                    setErr(_overlapWarn);
-                  }
+                  var existing = _ccFindModelVersionOf(base, result.elements, (window._ccLatestState||{}).models || s.models);
                   var disc = _ccClassifyLoadedResult(result, base);
                   var dObj = DISC.find(function(x){return x.id===disc;});
-                  var col = dObj ? dObj.c : DISC[0].c;
-                  var modelId = uid();
-                  d({t:A.ADD_MODEL, v:Object.assign({id:modelId, name:base, discipline:disc, color:col, visible:true, _version:1,
+                  var fields = Object.assign({id:existing ? existing.id : uid(), name:base, discipline:disc, color:dObj ? dObj.c : DISC[0].c, visible:true, _version:1,
                     meshes:result.meshes, elements:result.elements, storeys:result.storeys||[],
                     storeyData:result.storeyData||[], spatialHierarchy:result.spatialHierarchy||{},
-                    relatedPairs:result.relatedPairs||{}, stats:result.stats}, _ccSemanticModelFields(result))});
-                  _autoRr.loaded++;
+                    relatedPairs:result.relatedPairs||{}, stats:result.stats}, _ccSemanticModelFields(result));
+                  if (existing) {
+                    _ccToastNewVersion(existing, base);
+                    d({t:A.REPLACE_MODEL, id:existing.id, v:Object.assign(fields, {discipline:existing.discipline||disc, color:existing.color||fields.color,
+                      visible:existing.visible!==false, tag:existing.tag||'', _version:(existing._version||1)+1,
+                      _versionDiff:window._ccModelDiffCore ? _ccVersionDiffSession(existing.elements, result.elements).diff : null})});
+                    _autoRr.replaced++;
+                  } else {
+                    d({t:A.ADD_MODEL, v:fields});
+                    _autoRr.loaded++;
+                  }
                   _gcEvent('glb-ifc-paired', base);
                   _onProg('Model ready (' + result.stats.loadTime + 'ms)');
                 });
@@ -28932,7 +29028,7 @@ function startApp() {
         if (ext === 'glb' || ext === 'gltf') return;
         if (ext === 'ifcmeta' || ext === 'ifcprops') {
           var _liveModels = (window._ccLatestState && window._ccLatestState.models) || s.models;
-          var _existingModel = _liveModels.find(function(m){ return m.name === base; });
+          var _existingModel = _ccFindModelByName(base, _liveModels);
           if (!_existingModel) {
             errors.push(f.name + ': No matching model found. Load ' + base + '.glb or .ifc first, or drop all files together.');
             return;
@@ -29094,15 +29190,8 @@ function startApp() {
               // own .size, never buf.byteLength (would silently read 0).
               var fSize = result.stats ? result.stats.fileSize : f.size;
               var baseName = f.name.replace(/\.ifc$/i,'');
-              var _ifcOverlapWarn = _checkModelOverlap(result.elements, s.models.filter(function(m){return m.name!==baseName;}));
-              if (_ifcOverlapWarn && typeof _ifcOverlapWarn === 'object') {
-                if (!confirm(_ifcOverlapWarn.confirm)) { setErr('Duplicate model load cancelled.'); job.close(); return; }
-                setErr(_ifcOverlapWarn.warn);
-              } else if (_ifcOverlapWarn) {
-                setErr(_ifcOverlapWarn);
-              }
               var _liveModels = (window._ccLatestState||{}).models || s.models;
-              var existing = _liveModels.find(function(m){ return m.name === baseName; });
+              var existing = _ccFindModelVersionOf(baseName, result.elements, _liveModels);
               var modelId;
               if (existing) {
                 modelId = existing.id;
@@ -29111,6 +29200,7 @@ function startApp() {
                 var _vdSession = window._ccModelDiffCore ? _ccVersionDiffSession(existing.elements, result.elements) : null;
                 var versionDiff = _vdSession ? _vdSession.diff : null;
                 _gcEvent('model-diff');
+                _ccToastNewVersion(existing, baseName);
                 d({t:A.REPLACE_MODEL, id:modelId, v:Object.assign(_ccSemanticModelFields(result), {id:modelId, name:baseName,
                   discipline:existing.discipline||disc, color:existing.color||col,
                   visible:existing.visible!==false, tag:existing.tag||'',
