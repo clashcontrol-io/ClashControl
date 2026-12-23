@@ -1324,16 +1324,52 @@
     if (mode === 'clearance') window._ccClearancePickA = null;
     return 'Measurement mode: ' + mode + '.';
   };
+  // ── Model check: rule sets, classes, takeoffs (addons/checks.js) ──
+  function _checks(kind) { return (_getState().checks || {})[kind] || []; }
+  function _byName(list, x) { var n = String(x || '').toLowerCase(); return list.find(function(q) { return q.id === x || String(q.name).toLowerCase() === n; }); }
+  handlers.get_model_checks = function() {
+    var st = window._ccModelCheck.starters(), short = function(l) { return l.map(function(x) { return { id: x.id, name: x.name, pack: x.pack }; }); };
+    return { sets: _checks('sets'), classes: _checks('classes'), takeoffs: _checks('takeoffs'), ready_made: { sets: short(st.sets), classes: short(st.classes), takeoffs: short(st.takeoffs) } };
+  };
+  handlers.save_model_check = function(p) {
+    var x = p.item, k = p.kind, C = window._ccChecks;
+    if (typeof x === 'string') x = _byName(window._ccModelCheck.starters()[k] || [], x) || JSON.parse(x);
+    if (!x || !x.name || !Array.isArray(x[{ sets: 'rules', classes: 'rows', takeoffs: 'cols' }[k]])) return 'Not saved: ' + k + ' needs a name and ' + ({ sets: 'rules', classes: 'rows', takeoffs: 'cols' }[k]) + ' (see get_model_checks), or the id of a ready-made one.';
+    x = JSON.parse(JSON.stringify(x)); delete x.pack; delete x.source; x.id = x.id || 'ai-' + Date.now().toString(36);
+    var bad = (x.rules || []).map(function(r, i) { r.id = r.id || 'r' + (i + 1); r.name = r.name || r.kind; var e = C.problem(r); return e && (r.name + ': ' + e); }).filter(Boolean);
+    if (bad.length) return 'Not saved. Rules that cannot run: ' + bad.join('; ') + '. Kinds: ' + C.kinds.join(', ') + '.';
+    var v = {}, had = _checks(k).some(function(q) { return q.id === x.id; });
+    v[k] = _checks(k).filter(function(q) { return q.id !== x.id; }).concat([x]);
+    _dispatch({ t: 'SET_CHECKS', v: v });
+    return { saved: x.id, name: x.name, replaced: had };
+  };
+  handlers.run_model_check = function(p) {
+    var M = window._ccModelCheck, st = _getState(), set = p.set ? _byName(_checks('sets'), p.set) : _byName(_checks('sets'), (st.checks || {}).active) || _checks('sets')[0];
+    if (!set && p.set) { var r = _byName(M.starters().sets, p.set); if (r) { handlers.save_model_check({ kind: 'sets', item: r }); return _wait(100).then(function() { return handlers.run_model_check(p); }); } }
+    if (!set) return 'No such rule set. Use get_model_checks to see them.';
+    if (!M.models(st).length) return 'No models loaded.';
+    _dispatch({ t: 'SET_CHECKS', v: { active: set.id } });
+    return Promise.resolve(p.rerun === false && st.checkRun && st.checkRun.set === set.id ? st.checkRun : M.run(st, _dispatch, set.id)).then(function() { return _wait(100); }).then(function() {
+      var s = _getState(), run = s.checkRun, view = M.view(s), rules = {}, want = p.status || 'open', list;
+      set.rules.forEach(function(r) { rules[r.id] = r; });
+      list = run.results.filter(function(x) { var q = view.status.get(x); return (!p.rule || x.r === p.rule) && (want === 'all' || (want === 'new' ? run.fresh[x.k] : want === 'open' ? q === 'open' || q === 'changed' : want === (q === 'ok' ? 'accepted' : q))); });
+      return { set: set.name, counts: view.n, solved_since_last: run.solved, rules: set.rules.map(function(r) { return Object.assign({ id: r.id, name: r.name, off: r.off }, run.rules[r.id]); }), matching: list.length,
+        results: list.slice(p.offset || 0, (p.offset || 0) + (p.limit || 50)).map(function(x) { return { key: x.k, rule: x.r, severity: x.sev, status: view.status.get(x), element: x.name, type: x.type, storey: x.storey, model: x.model, text: M.text(s, x, rules[x.r]), globalIds: x.g }; }) };
+    });
+  };
+  handlers.decide_model_check = function(p) {
+    var st = _getState(), keys = new Set(p.keys || []), l = ((st.checkRun || {}).results || []).filter(function(r) { return keys.has(r.k); });
+    if (!l.length) return 'None of these keys is in the last run. Call run_model_check first.';
+    window._ccModelCheck.decide(st, l, { accept: 'ok', fix: 'fix', open: null }[p.decision], p.note);
+    return l.length + ' result(s) set to ' + p.decision + '.';
+  };
   handlers.takeoff = function(p) {
-    var f = (p && p.filter) || '';
-    if (!f || !window._ccComputeTakeoff) return 'Provide an IFC type filter.';
-    window._ccComputeTakeoff(f);
-    var r = window._ccLastTakeoff;
-    if (!r) return 'Takeoff failed.';
-    return 'Takeoff "' + f + '": ' + r.count + ' element' + (r.count===1?'':'s') +
-           (r.totalLength!=null ? ', length ' + r.totalLength.toFixed(2) + ' m' : '') +
-           (r.totalArea!=null   ? ', area '   + r.totalArea.toFixed(2)   + ' m²' : '') +
-           (r.totalVolume!=null ? ', volume ' + r.totalVolume.toFixed(2) + ' m³' : '') + '.';
+    var M = window._ccModelCheck, st = _getState(), def = p.name && _byName(_checks('takeoffs').concat(M.starters().takeoffs), p.name);
+    if (!def && !p.filter) return 'Provide an IFC type (filter) or the name of a takeoff.';
+    if (!def) def = { on: [{ mode: 'add', type: '*' + p.filter + '*' }], cols: (p.columns || ['@typeName', '#count', '#length', '#area', '#volume']).map(function(k) { return { key: k, how: k === '#count' ? 'count' : k.charAt(0) === '#' ? 'sum' : 'group' }; }) };
+    var env = M.env(st); env.classes = env.classes.concat(M.starters().classes.filter(function(c) { return !env.classes.some(function(q) { return q.id === c.id; }); }));
+    var t = window._ccChecks.takeoff(M.models(st), def, env);
+    return { elements: t.count, measured_from_shape: t.measured, columns: t.cols.map(function(c) { return M.column(st, c); }), lines: t.rows.length, rows: t.rows.slice(0, p.limit || 100).map(function(r) { return r.vals; }), totals: t.totals };
   };
   handlers.set_measure_units = function(p) {
     var v = (p && p.units) || 'auto';
@@ -2116,8 +2152,15 @@
       params:{ tab:{type:'string'} } },
     { name:'measure',             description:"Activates measurement: 'length', 'angle', 'area', 'element' (read Qto_*), 'clearance' (min distance between two elements), 'stop', or 'clear'.",
       params:{ mode:{type:'string',enum:['length','angle','area','element','clearance','point','edge','stop','clear']} } },
-    { name:'takeoff',             description:'Aggregates length/area/volume across all elements matching an IFC type filter (e.g. IfcWall). Reads Qto_* quantity sets.',
-      params:{ filter:{type:'string'} } },
+    { name:'get_model_checks',    description:'Rule sets, class tables and takeoffs of this project, plus the ready-made ones. Read this before writing your own: it shows the format of rules, filters and keys.' },
+    { name:'save_model_check',    description:"Adds or replaces (same id) a rule set, class table or takeoff. item = the id of a ready-made one, or the object itself. Filter = lines {mode:add|and|not, type:'IfcWall;IfcDoor', key, op, val} read top to bottom. Keys: @type @typeName @name @longName @storey @room @material @code @system @model @discipline @class:<id>, #area #volume #length #width #height, or a property name / Pset.Property. ops: is isnt has set unset gte lte (* and ? wildcards, ; = one of). Lengths in metres. Rule {name, kind, on:filter, ...}: value{key,op,val} agree{key,op,key2} alike{by,key} unique{key} gap{to,min,dir} reach{to,max,dir} front{to,depth} inside{to,min%,max%} holds{to,min,max} (rooms) program{rows:[{name,n,area}]} storey{tol}; optional sev, cross (only between models), after:{rule,which:ok|bad}.",
+      params:{ kind:{type:'string',enum:['sets','classes','takeoffs']}, item:{type:'object'} } },
+    { name:'run_model_check',     description:'Runs a rule set (id or name; ready-made ones too) on the visible models and returns counts per rule and the results: what is wrong, on which element, its GlobalId and a key for decide_model_check. Earlier decisions stay; status new = not there in the run before.',
+      params:{ set:{type:'string',opt:1}, status:{type:'string',enum:['open','new','fix','accepted','all'],opt:1}, rule:{type:'string',opt:1}, rerun:{type:'boolean',opt:1}, limit:{type:'number',opt:1}, offset:{type:'number',opt:1} } },
+    { name:'decide_model_check',  description:'Accepts results of the last model check, marks them to fix, or opens them again. The note says why; it stays with the result in later versions of the model.',
+      params:{ keys:{type:'array',items:{type:'string'}}, decision:{type:'string',enum:['accept','fix','open']}, note:{type:'string',opt:1} } },
+    { name:'takeoff',             description:'Quantities in m, m² and m³, per type, storey, room, class or any property: the name of a takeoff, or an IFC type (filter) with columns such as ["@storey","@typeName","#count","#area","#volume"]. Uses the quantities in the file, else measures the shape and says how many it measured.',
+      params:{ filter:{type:'string',opt:1}, name:{type:'string',opt:1}, columns:{type:'array',items:{type:'string'},opt:1}, limit:{type:'number',opt:1} } },
     { name:'set_measure_units',   description:"Changes measurement display units. 'auto' detects from IFC; 'metric' uses mm/m; 'imperial-decimal' uses ft.dec; 'imperial-fractional' uses ft' in\".",
       params:{ units:{type:'string',enum:['auto','metric','imperial-decimal','imperial-fractional']} } },
     { name:'walk_mode',           description:'Enables or disables first-person walk mode.',

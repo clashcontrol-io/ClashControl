@@ -803,5 +803,643 @@
         "74": "mep.plumbing"
       }
     }
-  ]
+  ],
+  "templates": {
+    "sets": [
+      {
+        "id": "nl-ils",
+        "name": "BIM basis ILS",
+        "source": "NL-BIM Basis ILS and the digiGO manual for checking it, https://www.digigo.nu/wp-content/uploads/2023/11/ILS_Controle_Solibri.pdf. Translated to ClashControl rules, not checked by the publisher.",
+        "rules": [
+          {
+            "id": "storeyname",
+            "name": "Bouwlaagnaam begint met een nummer, zoals 01 eerste verdieping",
+            "kind": "value",
+            "key": "@storey",
+            "op": "is",
+            "val": "?? *;-? *;-?? *;??_*",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam;IfcStair*;IfcDoor;IfcWindow;IfcCurtainWall"
+              }
+            ],
+            "sev": "major"
+          },
+          {
+            "id": "storey",
+            "name": "Elementen staan op hun eigen bouwlaag",
+            "kind": "storey",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam;IfcStair*;IfcDoor;IfcWindow;IfcCurtainWall"
+              }
+            ],
+            "tol": 0.5
+          },
+          {
+            "id": "proxy",
+            "name": "Elementen hebben de juiste IFC-soort (geen proxy)",
+            "kind": "value",
+            "key": "@type",
+            "op": "isnt",
+            "val": "IfcBuildingElementProxy",
+            "on": [
+              {
+                "mode": "not",
+                "type": "IfcSpace;IfcOpening*;IfcAnnotation;IfcGrid;IfcVirtual*"
+              }
+            ]
+          },
+          {
+            "id": "type",
+            "name": "Elementen hebben een type",
+            "kind": "value",
+            "key": "@typeName",
+            "op": "set",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam;IfcStair*;IfcDoor;IfcWindow;IfcCurtainWall"
+              }
+            ]
+          },
+          {
+            "id": "code",
+            "name": "Elementen hebben een NL-SfB-code van vier cijfers",
+            "kind": "value",
+            "key": "@code",
+            "op": "is",
+            "val": "??.??*",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam;IfcStair*;IfcDoor;IfcWindow;IfcCurtainWall"
+              }
+            ]
+          },
+          {
+            "id": "material",
+            "name": "Elementen hebben een materiaal",
+            "kind": "value",
+            "key": "@material",
+            "op": "set",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam"
+              }
+            ]
+          },
+          {
+            "id": "twice",
+            "name": "Geen dubbele elementen",
+            "kind": "inside",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcColumn;IfcBeam;IfcSlab"
+              }
+            ],
+            "to": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcColumn;IfcBeam;IfcSlab"
+              }
+            ],
+            "max": 90
+          },
+          {
+            "id": "bearing",
+            "name": "LoadBearing is ingevuld",
+            "kind": "value",
+            "key": "LoadBearing",
+            "op": "set",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam"
+              }
+            ]
+          },
+          {
+            "id": "external",
+            "name": "IsExternal is ingevuld",
+            "kind": "value",
+            "key": "IsExternal",
+            "op": "set",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcDoor;IfcWindow"
+              }
+            ]
+          },
+          {
+            "id": "fire",
+            "name": "FireRating is ingevuld",
+            "kind": "value",
+            "key": "FireRating",
+            "op": "set",
+            "on": [
+              {
+                "mode": "add",
+                "type": "IfcWall;IfcSlab;IfcRoof;IfcColumn;IfcBeam;IfcDoor;IfcWindow"
+              }
+            ],
+            "sev": "minor"
+          }
+        ]
+      },
+      {
+        "id": "nl-sfb-past",
+        "name": "NL-SfB past bij het element",
+        "source": "NL-BIM Basis ILS and the digiGO manual for checking it, https://www.digigo.nu/wp-content/uploads/2023/11/ILS_Controle_Solibri.pdf. Translated to ClashControl rules, not checked by the publisher. Codes: NL-SfB tabel 1 (elementen), 4e druk, https://www.bimloket.nl/p/36/NL-SfB",
+        "rules": [
+          {
+            "id": "21type",
+            "name": "21 Buitenwanden zijn wanden",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcWall;IfcCurtainWall",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "21*"
+              }
+            ]
+          },
+          {
+            "id": "21ext",
+            "name": "21 Buitenwanden zijn buiten (IsExternal)",
+            "kind": "value",
+            "key": "IsExternal",
+            "op": "is",
+            "val": "true",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "21*"
+              }
+            ]
+          },
+          {
+            "id": "22type",
+            "name": "22 Binnenwanden zijn wanden",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcWall;IfcCurtainWall",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "22*"
+              }
+            ]
+          },
+          {
+            "id": "22ext",
+            "name": "22 Binnenwanden zijn binnen (IsExternal)",
+            "kind": "value",
+            "key": "IsExternal",
+            "op": "is",
+            "val": "false",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "22*"
+              }
+            ]
+          },
+          {
+            "id": "23type",
+            "name": "23 Vloeren zijn vloeren",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcSlab",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "23*"
+              }
+            ]
+          },
+          {
+            "id": "24type",
+            "name": "24 Trappen en hellingen",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcStair*;IfcRamp*;IfcSlab",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "24*"
+              }
+            ]
+          },
+          {
+            "id": "27type",
+            "name": "27 Daken zijn daken",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcRoof;IfcSlab",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "27*"
+              }
+            ]
+          },
+          {
+            "id": "31type",
+            "name": "31 Buitenwandopeningen zijn ramen, deuren of puien",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcDoor;IfcWindow;IfcCurtainWall",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "31*"
+              }
+            ]
+          },
+          {
+            "id": "32type",
+            "name": "32 Binnenwandopeningen zijn ramen of deuren",
+            "kind": "value",
+            "key": "@type",
+            "op": "is",
+            "val": "IfcDoor;IfcWindow;IfcCurtainWall",
+            "on": [
+              {
+                "mode": "add",
+                "key": "@code",
+                "op": "is",
+                "val": "32*"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "classes": [
+      {
+        "id": "nl-sfb",
+        "name": "NL-SfB hoofdgroep",
+        "source": "NL-SfB tabel 1 (elementen), 4e druk, https://www.bimloket.nl/p/36/NL-SfB",
+        "rows": [
+          {
+            "type": "IfcSpace;IfcOpening*;IfcAnnotation;IfcGrid;IfcVirtual*",
+            "cls": ""
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "11*",
+            "cls": "11 Bodemvoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "13*",
+            "cls": "13 Vloeren op grondslag"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "16*",
+            "cls": "16 Funderingsconstructies"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "17*",
+            "cls": "17 Paalfunderingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "21*",
+            "cls": "21 Buitenwanden"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "22*",
+            "cls": "22 Binnenwanden"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "23*",
+            "cls": "23 Vloeren"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "24*",
+            "cls": "24 Trappen en hellingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "27*",
+            "cls": "27 Daken"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "28*",
+            "cls": "28 Hoofddraagconstructies"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "31*",
+            "cls": "31 Buitenwandopeningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "32*",
+            "cls": "32 Binnenwandopeningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "33*",
+            "cls": "33 Vloeropeningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "34*",
+            "cls": "34 Balustrades en leuningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "37*",
+            "cls": "37 Dakopeningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "38*",
+            "cls": "38 Inbouwpakketten"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "41*",
+            "cls": "41 Buitenwandafwerkingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "42*",
+            "cls": "42 Binnenwandafwerkingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "43*",
+            "cls": "43 Vloerafwerkingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "44*",
+            "cls": "44 Trap- en hellingafwerkingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "45*",
+            "cls": "45 Plafondafwerkingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "47*",
+            "cls": "47 Dakafwerkingen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "48*",
+            "cls": "48 Afwerkingspakketten"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "51*",
+            "cls": "51 Warmteopwekking"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "52*",
+            "cls": "52 Afvoeren"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "53*",
+            "cls": "53 Water"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "54*",
+            "cls": "54 Gassen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "55*",
+            "cls": "55 Koudeopwekking en -distributie"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "56*",
+            "cls": "56 Warmtedistributie"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "57*",
+            "cls": "57 Luchtbehandeling"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "58*",
+            "cls": "58 Regeling klimaat en sanitair"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "61*",
+            "cls": "61 Centrale elektrotechnische voorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "62*",
+            "cls": "62 Krachtstroom"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "63*",
+            "cls": "63 Verlichting"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "64*",
+            "cls": "64 Communicatie"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "65*",
+            "cls": "65 Beveiliging"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "66*",
+            "cls": "66 Transport"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "67*",
+            "cls": "67 Gebouwbeheervoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "71*",
+            "cls": "71 Vaste verkeersvoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "72*",
+            "cls": "72 Vaste gebruikersvoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "73*",
+            "cls": "73 Vaste keukenvoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "74*",
+            "cls": "74 Vaste sanitaire voorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "75*",
+            "cls": "75 Vaste onderhoudsvoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "76*",
+            "cls": "76 Vaste opslagvoorzieningen"
+          },
+          {
+            "key": "@code",
+            "op": "is",
+            "val": "90*",
+            "cls": "90 Terrein"
+          }
+        ]
+      },
+      {
+        "id": "nl-sfb-4",
+        "name": "NL-SfB code",
+        "source": "NL-SfB tabel 1 (elementen), 4e druk, https://www.bimloket.nl/p/36/NL-SfB",
+        "rows": [
+          {
+            "type": "IfcSpace;IfcOpening*;IfcAnnotation;IfcGrid;IfcVirtual*",
+            "cls": ""
+          }
+        ],
+        "from": [
+          "@code"
+        ],
+        "cut": "99.99"
+      }
+    ],
+    "takeoffs": [
+      {
+        "id": "nl-sfb",
+        "name": "Hoeveelheden per NL-SfB",
+        "source": "NL-SfB tabel 1 (elementen), 4e druk, https://www.bimloket.nl/p/36/NL-SfB",
+        "on": [
+          {
+            "mode": "not",
+            "type": "IfcSpace;IfcOpening*;IfcAnnotation;IfcGrid;IfcVirtual*"
+          }
+        ],
+        "cols": [
+          {
+            "key": "@class:nl-sfb",
+            "how": "group"
+          },
+          {
+            "key": "@typeName",
+            "how": "group"
+          },
+          {
+            "key": "@material",
+            "how": "group"
+          },
+          {
+            "key": "#count",
+            "how": "count"
+          },
+          {
+            "key": "#area",
+            "how": "sum"
+          },
+          {
+            "key": "#volume",
+            "how": "sum"
+          }
+        ]
+      }
+    ]
+  }
 }

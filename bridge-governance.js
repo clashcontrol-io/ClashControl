@@ -30,7 +30,7 @@ const READ_ONLY = new Set([
   'get_data_quality', 'get_levels', 'get_grids', 'get_issues',
   'get_element_by_guid', 'get_element_properties', 'list_storeys',
   'list_2d_sheets', 'get_model_bounds', 'get_camera', 'get_model_info',
-  'run_data_quality', 'takeoff', 'list_commands', 'list_controls', 'get_app_state', 'look',
+  'run_data_quality', 'takeoff', 'get_model_checks', 'list_commands', 'list_controls', 'get_app_state', 'look',
 ]);
 
 // Tools that mutate something, but the something is either pure view/UI
@@ -51,6 +51,7 @@ const REVERSIBLE = new Set([
   'run_detection', 'run_detection_ruleset', 'update_clash', 'create_issue',
   'update_issue', 'promote_clash_to_issue', 'ingest_detection_feedback',
   'create_project', 'switch_project', 'rename_model', 'toggle_model',
+  'save_model_check', 'run_model_check', 'decide_model_check',
   'mouse_in_view', 'press_key', 'use_control', 'open_model',
 ]);
 

@@ -36,6 +36,8 @@
       deniedPairs: state.deniedPairs || {},
       // the coordinator's own property rules (Data Quality, §21.62)
       propertyRules: Array.isArray(state.propertyRules) ? state.propertyRules : [],
+      // model check: rule sets, classes, takeoffs, decisions (§21.74)
+      checks: state.checks || {},
       // clash review: facet filters, search, saved views and the overview/list
       // choice — per project (autoOpen is per run and never stored)
       triage: serializeTriage(state),
@@ -109,6 +111,7 @@
     // Property rules are per project: a file without them (older) starts
     // empty instead of keeping the previously open project's rules.
     if (actions.SET_PROPERTY_RULES) dispatch({t:actions.SET_PROPERTY_RULES, v:Array.isArray(data.propertyRules) ? data.propertyRules : []});
+    if (actions.SET_CHECKS) dispatch({t:actions.SET_CHECKS, v:data.checks || {}, replace:true});
     if (data.runHistory || data.lastDeltaSummary) dispatch({
       t:actions.LOAD_PROJECT_STATE,
       data:{runHistory:data.runHistory||[],lastDeltaSummary:data.lastDeltaSummary||null}

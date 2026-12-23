@@ -110,6 +110,16 @@ try {
   check(b.walking && moved > 0.2, 'holding W walks (' + moved.toFixed(2) + ' m)', b);
   await run('walk_mode', { enabled: false });
 
+  // model check: written, run and decided on by the AI
+  const saved = await run('save_model_check', { kind: 'sets', item: { id: 'ai', name: 'AI set', rules: [{ id: 'w', name: 'Walls have a wind load', kind: 'value', key: 'WindLoad', op: 'set', on: [{ mode: 'add', type: 'IfcWall' }] }] } });
+  const mc = await run('run_model_check', { set: 'ai', limit: 3 });
+  check(saved.saved === 'ai' && mc.matching > 0 && mc.results.length && /WindLoad/.test(mc.results[0].text), 'an AI writes a rule and runs it (' + mc.matching + ' results)', [saved, mc]);
+  await run('decide_model_check', { keys: [mc.results[0].key], decision: 'accept', note: 'by agreement' });
+  check((await run('run_model_check', { set: 'ai' })).counts.ok === 1, 'and its decision is still there in the next run');
+  check(/number/.test(JSON.stringify(await run('save_model_check', { kind: 'sets', item: { name: 'x', rules: [{ kind: 'value', key: 'a', op: 'gte', val: 'b' }] } }))), 'a rule that cannot run is refused with the reason');
+  const to = await run('takeoff', { filter: 'IfcWall', columns: ['@storey', '#count', '#volume'] });
+  check(to.elements > 0 && to.totals[to.totals.length - 1] > 0, 'takeoff gives quantities (' + to.elements + ' walls)', to);
+
   await run('navigate_tab', { tab: 'models' }); await sleep(400);
   const ctl = await run('list_controls', {});
   check(ctl.total > 10 && ctl.controls.every((c) => c.id && c.label), 'list_controls lists what is on screen (' + ctl.total + ')');

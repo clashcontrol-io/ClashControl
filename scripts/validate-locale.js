@@ -5,7 +5,7 @@
 // for why: contributed packs are untrusted input).
 'use strict';
 
-const MAX_BYTES = 200 * 1024;
+const MAX_BYTES = 300 * 1024;
 const REQUIRED_TOP_KEYS = ['lang', 'name', 'contributor', 'strings'];
 // Optional sections. `disciplineHints`: name-hint tokens (file / system /
 // type / element names) that teach the discipline engine this language —

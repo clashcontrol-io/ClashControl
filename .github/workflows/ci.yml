@@ -217,6 +217,9 @@ jobs:
       - name: Property rules + colour by property — authored in the UI, counts / issue / CSV / IDS match, legend counts match the elements
         run: node tests/browser/property-rules.mjs
 
+      - name: Model check in Chromium (rules, decisions across versions, classes, takeoff)
+        run: node tests/browser/model-check.mjs
+
       - name: Coordination matrix cells — clearance / off / severity per discipline pair, identical on JS / WASM / Engine / pool
         run: node tests/browser/matrix-rules.mjs
 

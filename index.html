@@ -597,7 +597,7 @@
       .cc-row-expand{margin-block:calc(var(--space-3) * -1)}
       .cc-ov-mobile-only{display:block}
     }
-    body{background:var(--bg-primary);color:var(--text-primary);font-family:var(--font-body);overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+    body{margin:0;background:var(--bg-primary);color:var(--text-primary);font-family:var(--font-body);overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
     .cc-display{font-family:var(--font-display);letter-spacing:-.01em}
     .cc-mono{font-family:var(--font-mono)}
     code,kbd,pre,samp{font-family:var(--font-mono)}
@@ -1852,6 +1852,9 @@ function startApp() {
       summary: null      // {total, pass, fail, bySpec:{specName:{pass,fail}}}
     },
     changelog: [],       // [{id, ts, user, type, targetId, field, value, prev}]
+    checks: {},          // Model check: rule sets, classes, takeoffs, decisions (project data, §21.74)
+    checkRun: null,      // results of the last model check (session)
+    checkView: {},       // which part of the Model check panel is open
     propertyRules: [],   // the coordinator's own Data Quality property rules (project data, §21.62)
     deniedPairs: {},     // denied memory: clash identity key → {pair, point, ts, reason, by} (docs/INTERNALS.md §21.58)
     lastIssueLifecycle: null, // the last run's linked-issue changes {ts, resolved, reopened, changes} (toast + sharing)
@@ -1899,12 +1902,12 @@ function startApp() {
     function put(scope, keys) { keys.split(/\s+/).forEach(function(k){ if (k) m[k] = scope; }); }
     put('project', 'models parkedModels clashes issues rules detectionSettings selectionSets searchSets assignmentRules ' +
       'triage filters floors measurements viewpoints sheets activeSheetId sheetPins markups lastDeltaSummary runHistory ' +
-      'changelog propertyRules deniedPairs comments smartViews');
+      'changelog propertyRules checks deniedPairs comments smartViews');
     put('view', 'sectionAxis sectionPos sectionCustom sectionStorey sectionFlip sectionHatch sectionBox hiddenClasses');
     put('session', 'activeId lastActiveClashId showModal modalElement detecting switchingProject triageResults measureMode ' +
       'classifications colorByClass colorByProp floorPlan walkMode walkPlacing underlays activeUnderlay underlayMode ' +
       'markupTool selected selectMode idsValidation lastIssueLifecycle lastAutoRerun commentMode activeCommentId ' +
-      'preRun lastRunExcluded');
+      'preRun lastRunExcluded checkRun checkView');
     put('ui', 'showSettings tab isRecording trainingMode clashGroupBy clashSortBy issueGroupBy issueSortBy chatOpen ' +
       'runModalOpen prefs treeOpen activeProject projectList showShare shareTab presenting showSmartViews workspace ' +
       'diagnostics autoParkInactive inspectorOpen avatarMenuOpen');
@@ -2053,6 +2056,7 @@ function startApp() {
     COMMENT_MODE:'COMMENT_MODE', ADD_COMMENT:'ADD_COMMENT', UPD_COMMENT:'UPD_COMMENT',
     DEL_COMMENT:'DEL_COMMENT', SET_ACTIVE_COMMENT:'SET_ACTIVE_COMMENT', MERGE_COMMENTS:'MERGE_COMMENTS', DENIED_SET:'DENIED_SET',
     SET_PROPERTY_RULES:'SET_PROPERTY_RULES', ADD_PROPERTY_RULE:'ADD_PROPERTY_RULE', UPD_PROPERTY_RULE:'UPD_PROPERTY_RULE', DEL_PROPERTY_RULE:'DEL_PROPERTY_RULE', COLOR_BY_PROPERTY:'COLOR_BY_PROPERTY',
+    SET_CHECKS:'SET_CHECKS', DECIDE_CHECKS:'DECIDE_CHECKS', CHECK_RUN:'CHECK_RUN', CHECK_VIEW:'CHECK_VIEW',
     /* UI shell — workspace switcher and persisted panel/inspector/ask state */
     SET_WORKSPACE:'SET_WORKSPACE', DIAGNOSTICS:'DIAGNOSTICS', PRE_RUN:'PRE_RUN',
     INSPECTOR_OPEN:'INSPECTOR_OPEN',
@@ -2066,7 +2070,7 @@ function startApp() {
   var _ccAddonFiles = {
     'training-data':'addons/training-data.js', 'pwa':'addons/pwa.js',
     'local-engine':'addons/local-engine.js', 'shared-project':'addons/shared-project.js',
-    'revit-bridge':'addons/revit-bridge.js', 'data-quality':'addons/data-quality.js',
+    'revit-bridge':'addons/revit-bridge.js', 'data-quality':'addons/data-quality.js', 'checks':'addons/checks.js',
     'smart-bridge':'addons/smart-bridge.js', 'pointcloud':'addons/pointcloud.js',
     'geoplace':'addons/geoplace.js', 'accessibility':'addons/accessibility.js',
     'splat':'addons/splat.js', 'align':'addons/align.js',
@@ -3137,6 +3141,14 @@ function startApp() {
       // Colour by one property (Pset.Name); the same key again, or none, clears it.
       case A.COLOR_BY_PROPERTY: { var _cbOff=!a.v||(s.colorByClass==='byProperty'&&s.colorByProp===a.v&&!a.keep); return Object.assign({},s,{colorByClass:_cbOff?(s.colorByClass==='byProperty'?null:s.colorByClass):'byProperty', colorByProp:_cbOff?null:String(a.v)}); }
       // Property rules (Data Quality, §21.62): project data, saved with the project.
+      case A.SET_CHECKS: return Object.assign({},s,{checks:a.replace?(a.v||{}):Object.assign({},s.checks,a.v)});
+      case A.DECIDE_CHECKS: {
+        var _dk=Object.assign({},(s.checks||{}).decisions);
+        (a.v||[]).forEach(function(x){ if(a.dec) _dk[x.k]=Object.assign({val:x.val},a.dec); else delete _dk[x.k]; });
+        return Object.assign({},s,{checks:Object.assign({},s.checks,{decisions:_dk})});
+      }
+      case A.CHECK_RUN: return Object.assign({},s,{checkRun:a.v||null});
+      case A.CHECK_VIEW: return Object.assign({},s,{checkView:Object.assign({},s.checkView,a.v)});
       case A.SET_PROPERTY_RULES: return Object.assign({},s,{propertyRules:Array.isArray(a.v)?a.v:[]});
       case A.ADD_PROPERTY_RULE: return a.v&&a.v.id ? Object.assign({},s,{propertyRules:(s.propertyRules||[]).concat([a.v])}) : s;
       case A.UPD_PROPERTY_RULE: return Object.assign({},s,{propertyRules:(s.propertyRules||[]).map(function(r){return r.id===a.id?Object.assign({},r,a.u):r;})});
@@ -4678,7 +4690,8 @@ function startApp() {
     // paths (older worker-written caches drew them and lacked the stubs);
     // refreshed once the same way (docs/INTERNALS.md §21.49).
     // cl:1 — colours / transparency read with ccNormalizeIfcStyles (type
-    // materials, IFC4 shading transparency); refreshed once the same way.
+    // materials, IFC4 shading transparency), declared units and quantity kinds
+    // (stats.units), room names, door sizes; refreshed once the same way.
     // gs:1 — shared geometries stored once (geoData + md.g, see above);
     // caches without it hold pos/n8/nrm/idx on every mesh and still restore.
     return {v:_ccGeoCacheV8Enabled()?8:7, sp:2, sem:1, xp:1, np:1, st:1, cl:1, hasPsets:hasPsets, pp:propsComplete ? 1 : 0, gs:1, geoData:geoData, meshData:meshData, elData:elData, storeys:result.storeys, storeyData:result.storeyData, spatialHierarchy:result.spatialHierarchy||{}, relatedPairs:result.relatedPairs||{}, spaceBoundaries:result.spaceBoundaries||null, gr:1, gridAxes:result.gridAxes||null, stats:result.stats};
@@ -5211,8 +5224,9 @@ function startApp() {
     IFCBUILDINGSTOREY:3124254112, IFCRELCONTAINEDINSPATIALSTRUCTURE:3242617779,
     IFCRELDEFINESBYPROPERTIES:4186316022, IFCPROPERTYSET:1451395588,
     IFCPROPERTYSINGLEVALUE:3972844353, IFCELEMENTQUANTITY:1883228015,
-    IFCQUANTITYLENGTH:931644368, IFCQUANTITYAREA:2235152071,
-    IFCQUANTITYVOLUME:3252649465, IFCQUANTITYWEIGHT:825690147,
+    IFCQUANTITYLENGTH:931644368, IFCQUANTITYAREA:2044713172,
+    IFCQUANTITYVOLUME:2405470396, IFCQUANTITYWEIGHT:825690147, IFCQUANTITYCOUNT:2093928680, IFCQUANTITYTIME:3252649465,
+    IFCDOORSTANDARDCASE:3242481149, IFCWINDOWSTANDARDCASE:486154966,
     IFCRELDEFINESBYTYPE:781010003,
     IFCRELASSOCIATESMATERIAL:2655215786, IFCMATERIALLAYERSETUSAGE:1303795690,
     IFCMATERIALLAYERSET:3303938423, IFCMATERIALLAYER:248100487,
@@ -5542,6 +5556,46 @@ function startApp() {
         if (tcl) out.typeClass[tk] = tcl;
       }
     } catch (e) {}
+    // Room names (IfcSpace.LongName) and nominal door / window sizes (file units)
+    out.attrs = {};
+    [IFC.IFCSPACE, IFC.IFCDOOR, IFC.IFCDOORSTANDARDCASE, IFC.IFCWINDOW, IFC.IFCWINDOWSTANDARDCASE].forEach(function(code, k) {
+      var list = ids(code);
+      for (var i = 0; list && i < list.size(); i++) {
+        try {
+          var id = list.get(i), ln = api.GetLine(modelID, id);
+          var rec = k ? [null, +rv(ln.OverallWidth) || 0, +rv(ln.OverallHeight) || 0] : [safeStr(ln.LongName), 0, 0];
+          if (rec[0] || rec[1] || rec[2]) out.attrs[id] = rec;
+        } catch (e) {}
+      }
+    });
+    // Units the file declares, as SI per file unit: {l, a, v} (null = not
+    // declared), and what each quantity name measures ({name: l|a|v|w|n|t}).
+    out.units = { l: null, a: null, v: null, q: {} };
+    try {
+      var PRE = { EXA: 1e18, PETA: 1e15, TERA: 1e12, GIGA: 1e9, MEGA: 1e6, KILO: 1e3, HECTO: 100, DECA: 10, DECI: .1, CENTI: .01, MILLI: .001, MICRO: 1e-6, NANO: 1e-9, PICO: 1e-12 };
+      var DIM = { LENGTHUNIT: ['l', 1], AREAUNIT: ['a', 2], VOLUMEUNIT: ['v', 3] };
+      var word = function(x) { return safeStr(x).replace(/\./g, '').toUpperCase(); };
+      var factor = function(u, dim, depth) {
+        if (!u || depth > 4) return null;
+        if (u.ConversionFactor != null) {
+          var mu = api.GetLine(modelID, rv(u.ConversionFactor));
+          var base = factor(api.GetLine(modelID, rv(mu.UnitComponent)), dim, depth + 1), val = +rv(mu.ValueComponent);
+          return base && val > 0 ? base * val : null;
+        }
+        return /METRE/.test(word(u.Name)) ? Math.pow(PRE[word(u.Prefix)] || 1, dim) : null;
+      };
+      var proj = ids(IFC.IFCPROJECT);
+      var ua = proj && proj.size() ? api.GetLine(modelID, rv(api.GetLine(modelID, proj.get(0)).UnitsInContext)) : null;
+      ((ua && ua.Units) || []).forEach(function(r) {
+        var u = api.GetLine(modelID, rv(r)), d = DIM[word(u && u.UnitType)];
+        if (d) out.units[d[0]] = factor(u, d[1], 0);
+      });
+    } catch (e) {}
+    // Names repeat on every element, so an even sample of each kind is enough.
+    [[IFC.IFCQUANTITYLENGTH, 'l'], [IFC.IFCQUANTITYAREA, 'a'], [IFC.IFCQUANTITYVOLUME, 'v'], [IFC.IFCQUANTITYWEIGHT, 'w'], [IFC.IFCQUANTITYCOUNT, 'n'], [IFC.IFCQUANTITYTIME, 't']].forEach(function(k) {
+      var list = ids(k[0]), n = list ? list.size() : 0, step = Math.max(1, Math.floor(n / 2000));
+      for (var i = 0; i < n; i += step) { try { out.units.q[safeStr(api.GetLine(modelID, list.get(i)).Name)] = k[1]; } catch (e) {} }
+    });
     out.ms = Date.now() - t0;
     return out;
   }
@@ -5815,6 +5869,13 @@ function startApp() {
         (tcl || []).forEach(function(x) { if (all.indexOf(x) < 0) all.push(x); });
         p.classification = shared(all, classes);
         n++;
+      }
+      var at = sem.attrs && sem.attrs[eid];
+      if (at) {
+        var toM = (sem.units && sem.units.l) || 1;
+        if (at[0]) p.longName = at[0];
+        if (at[1]) p.overallWidth = at[1] * toM;   // metres
+        if (at[2]) p.overallHeight = at[2] * toM;
       }
     }
     return n;
@@ -7576,7 +7637,7 @@ function startApp() {
             var _batchRes = _ccBatchPathological(elements, meshes, _geoUnique);
             meshes = _batchRes.meshes;
             var loadTime = Math.round(performance.now() - loadStart);
-            var stats = {loadTime:loadTime, fileSize:buffer.byteLength, elementCount:elements.length, meshCount:meshes.length, geoUnique:_geoUnique, geoReused:_geoReused, instancedGroups:_instResult.groups, instancedElements:_instResult.instanced, phases:_lp.phases, loadType:'IFC', loadedScope:(_scopeSet ? scope.storeys : null), scopedOutCount:_scopedOut, semanticsMs:_lp.semanticsMs, notDrawn:_notDrawn.result(), mem:_ccLoadMemStats(null)};
+            var stats = {loadTime:loadTime, fileSize:buffer.byteLength, elementCount:elements.length, meshCount:meshes.length, geoUnique:_geoUnique, geoReused:_geoReused, instancedGroups:_instResult.groups, instancedElements:_instResult.instanced, phases:_lp.phases, loadType:'IFC', loadedScope:(_scopeSet ? scope.storeys : null), scopedOutCount:_scopedOut, semanticsMs:_lp.semanticsMs, units:(_semRecs && _semRecs.units) || null, notDrawn:_notDrawn.result(), mem:_ccLoadMemStats(null)};
             (function() {
               var ph = _lp.phases, prev = 0;
               var rows = [];
@@ -8664,7 +8725,7 @@ function startApp() {
     var streamSub = msg.streamSub || null;
     var _gu = msg.geoUnique || Object.keys(geoCache).length, _gr = msg.geoReused || 0;
     var stats = {loadTime:loadTime, fileSize:msg.fileSize, elementCount:elements.length, meshCount:meshes.length, geoUnique:_gu, geoReused:_gr, instancedGroups:_instResult.groups, instancedElements:_instResult.instanced, phases:phases, streamSub:streamSub, sceneSub:sceneSub, loadType:'IFC', loadedScope:msg.loadedScope||null, scopedOutCount:msg.scopedOutCount||0, semanticsMs:streamSub ? streamSub.semantics : null,
-      notDrawn:msg.notDrawn||null, mem:_ccLoadMemStats(msg.mem), streamedBatches:msg.streamed||0};
+      units:(msg.semantics && msg.semantics.units) || null, notDrawn:msg.notDrawn||null, mem:_ccLoadMemStats(msg.mem), streamedBatches:msg.streamed||0};
 
     (function() {
       var ph = phases, prev = 0;
@@ -15200,6 +15261,7 @@ function startApp() {
       MERGE_COMMENTS:A.MERGE_COMMENTS, // Bug 9: comments weren't persisted at all
       TRIAGE_STATE:A.TRIAGE_STATE, UPD_FILTERS:A.UPD_FILTERS, // clash review facets / saved views / search
       DENIED_SET:A.DENIED_SET, // denied memory (§21.58)
+      SET_CHECKS:A.SET_CHECKS, // model check (§21.74)
       SET_PROPERTY_RULES:A.SET_PROPERTY_RULES // property rules (§21.62)
     };
   }
@@ -15369,13 +15431,13 @@ function startApp() {
   var _ccPropGroupsMemo = {sig:null, els:[], out:null};
   function _ccPropertyColorGroups(models, key) {
     var vis = (models || []).filter(function(m) { return m && m.visible !== false; });
-    var sig = key + '|' + document.documentElement.getAttribute('data-theme') + '|' + vis.map(function(m) { return m.id + ':' + (m.elements ? m.elements.length : 0) + ':' + (m._propsVersion || 0); }).join(',');
+    var sig = key + '|' + (key.slice(0, 7) === '@class:' ? JSON.stringify(((window._ccLatestState || {}).checks || {}).classes || '') : '') + '|' + document.documentElement.getAttribute('data-theme') + '|' + vis.map(function(m) { return m.id + ':' + (m.elements ? m.elements.length : 0) + ':' + (m._propsVersion || 0); }).join(',');
     var els = vis.map(function(m) { return m.elements; });
     if (_ccPropGroupsMemo.sig === sig && _ccPropGroupsMemo.els.length === els.length && _ccPropGroupsMemo.els.every(function(e, i) { return e === els[i]; })) return _ccPropGroupsMemo.out;
-    var byVal = Object.create(null), none = [], vals = [];
+    var byVal = Object.create(null), none = [], vals = [], _ck = /^[@#]/.test(key);
     vis.forEach(function(m) {
       (m.elements || []).forEach(function(el) {
-        var v = _ccPropValue(el.props, key), ref = {expressId:el.expressId, modelId:m.id};
+        var v = _ck ? _ccCkColorValue(window._ccLatestState, m, el, key) : _ccPropValue(el.props, key), ref = {expressId:el.expressId, modelId:m.id};
         if (v == null) { none.push(ref); return; }
         if (!byVal[v]) { byVal[v] = []; vals.push(v); }
         byVal[v].push(ref);
@@ -20725,46 +20787,13 @@ function startApp() {
       // Open the element-measure mini-menu next to the cursor (T2.1)
       window._ccOpenElementMeasureMenu = function(elInfo, screenX, screenY){
         if (!elInfo || !elInfo.props) return;
-        var psets = elInfo.props.psets || elInfo.props.quantities || {};
-        var quantitiesGroup = psets.Qto_Base || null;
-        // Look for any Qto_* group; pick the first match
-        var qto = quantitiesGroup;
-        if (!qto) {
-          for (var k in psets) {
-            if (psets.hasOwnProperty(k) && k.indexOf('Qto_') === 0 && psets[k]) {
-              qto = psets[k]; break;
-            }
-          }
-        }
-        // Fallback: bbox dims
-        var opts = [];
-        var st = window._ccLatestState;
-        if (qto) {
-          // Common keys: Length, Width, Height, NetVolume, GrossVolume, NetSideArea, GrossSideArea, NetArea, GrossArea
-          var keyPriority = ['NetVolume','GrossVolume','NetSideArea','GrossSideArea','NetArea','GrossArea','Length','Width','Height','Perimeter'];
-          keyPriority.forEach(function(k){
-            var v = qto[k];
-            if (v == null) return;
-            var num = (typeof v === 'object' && v.value != null) ? Number(v.value) : Number(v);
-            if (!isFinite(num)) return;
-            // Quantities in IFC are stored in the project's length unit. Geometry is in metres.
-            // Heuristic: if num is huge, assume mm; if reasonable, assume project unit ~ metres.
-            // For volume/area the conversion is ^3/^2.
-            var meters = num;
-            if (k.indexOf('Volume') >= 0) {
-              if (num > 1e6) meters = num / 1e9; // mm³ → m³
-              else if (num > 1e3) meters = num / 1e6; // cm³ → m³
-            } else if (k.indexOf('Area') >= 0) {
-              if (num > 1e4) meters = num / 1e6; // mm² → m²
-              else if (num > 1e2) meters = num / 1e4; // cm² → m²
-            } else {
-              if (num > 1e3) meters = num / 1000; // mm → m
-              else if (num > 1e1) meters = num / 100; // cm → m (rough)
-            }
-            var formatted = (k.indexOf('Volume')>=0) ? _ccFmtVolume(meters, st)
-                           : (k.indexOf('Area')>=0)  ? _ccFmtArea(meters, st)
-                           : _ccFmtLength(meters, st);
-            opts.push({key:k, label:k.replace(/([A-Z])/g,' $1').trim(), value:meters, formatted:formatted});
+        // the file's own quantities in SI (its declared units), else measured from the shape
+        var opts = [], st = window._ccLatestState, C = window._ccChecks, ctx = _ccCkCtx(st), it = ctx && ctx.items.find(function(x) { return x.el === elInfo.element; });
+        if (it) {
+          var own = Object.keys(elInfo.props.quantities || {}).map(function(k) { return ['BaseQuantities.' + k, k.replace(/([a-z])([A-Z])/g, '$1 $2')]; });
+          own.concat(own.length ? [] : ['#length', '#width', '#height', '#area', '#volume'].map(function(k) { return [k, _ccCkKeyName(st, k)]; })).forEach(function(k) {
+            var v = C.value(ctx, it, k[0]), kind = C.keyKind(ctx, k[0]);
+            if (typeof v === 'number' && (kind === 'l' || kind === 'a' || kind === 'v')) opts.push({key:k[0], label:k[1], value:v, formatted:_ccCkFmt(st, v, kind)});
           });
         }
         if (!opts.length && elInfo.box && !elInfo.box.isEmpty()) {
@@ -26054,7 +26083,7 @@ function startApp() {
     if (pg) { shown = gKeys; extra = 0; }
     return html`<div ref=${lgRef} data-cc-color-legend=${view} style=${{position:'absolute',bottom:'var(--space-3)',left:leftOff ? 'calc(var(--space-3) + ' + leftOff + 'px)' : 'var(--space-3)',background:'var(--overlay-bg-strong)',border:'1px solid var(--border-subtle)',borderRadius:'var(--radius-sm)',padding:'var(--space-2) var(--space-3)',pointerEvents:pg?'auto':'none',maxWidth:pg?260:220,maxHeight:pg?'40vh':null,overflowY:pg?'auto':null,zIndex:6}}>
       ${pg
-        ? html`<div data-cc-data="1" title=${s.colorByProp} style=${{fontSize:'var(--text-xs)',fontWeight:'var(--weight-semibold)',color:'var(--text-muted)',marginBottom:'var(--space-1)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${s.colorByProp}</div>`
+        ? html`<div data-cc-data="1" title=${_ccCkKeyName(s, s.colorByProp)} style=${{fontSize:'var(--text-xs)',fontWeight:'var(--weight-semibold)',color:'var(--text-muted)',marginBottom:'var(--space-1)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${_ccCkKeyName(s, s.colorByProp)}</div>`
         : html`<div style=${{fontSize:'var(--text-xs)',fontWeight:'var(--weight-bold)',textTransform:'uppercase',letterSpacing:'.08em',color:'var(--text-muted)',marginBottom:'var(--space-1)'}}>${VIEW_LABELS[view]||view}</div>`}
       <div role=${pg?'list':null} style=${{display:'flex',flexDirection:'column',gap:'2px'}}>
         ${shown.map(function(k,idx){
@@ -26554,7 +26583,7 @@ function startApp() {
   // ── Project switching helpers ─────────────────────────────────
 
   function _hasProjectData(s) {
-    return s.models.length || s.clashes.length || s.issues.length || (s.propertyRules||[]).length;
+    return s.models.length || s.clashes.length || s.issues.length || (s.propertyRules||[]).length || Object.keys(s.checks||{}).length;
   }
 
   function _cloneSafe(v, depth) {
@@ -26624,7 +26653,7 @@ function startApp() {
   // array without changing anything that is saved).
   var _AUTOSAVE_SLICES = ['clashes','issues','rules','floors','viewpoints','measurements','filters',
     'lastDeltaSummary','runHistory','sheets','activeSheetId','sheetPins','markups',
-    'selectionSets','searchSets','assignmentRules','modelMeta','triage','deniedPairs','propertyRules','smartViews'].concat(_CC_VIEW_KEYS);
+    'selectionSets','searchSets','assignmentRules','modelMeta','triage','deniedPairs','propertyRules','checks','smartViews'].concat(_CC_VIEW_KEYS);
   function _ccModelMeta(models) {
     return (models||[]).map(function(m){return {id:m.id,name:m.name,discipline:m.discipline,color:m.color,visible:m.visible,tag:m.tag||'',georef:m.georef||null};});
   }
@@ -26670,6 +26699,7 @@ function startApp() {
       triage:s.triage ? Object.assign({}, s.triage, {autoOpen:false}) : undefined,
       deniedPairs:s.deniedPairs||{},
       propertyRules:s.propertyRules||[],
+      checks:s.checks||{},
       smartViews:s.smartViews||[],
       modelMeta:_ccModelMeta(s.models)
     }, 0);
@@ -29046,6 +29076,7 @@ function startApp() {
         };
         job.committed = function(modelId, elements) {
           lazy.modelId = modelId; lazy.elements = elements;
+          if (!lazy.released) { window._ccPropsPending = (window._ccPropsPending || 0) + 1; job.afterProps(function() { window._ccPropsPending--; }); }
           if (_memB) { _memB.committed++; memSettled(); }
           if (job.preview) job.preview.commit(modelId);
           if (lazy.pending) {
@@ -33273,14 +33304,9 @@ function startApp() {
     _ccSharedConflictMemo.set(idx, out);
     return out;
   }
-  function ClashOverview(props) {
-    var s = props.s, d = props.d;
-    var rm = _ccReviewModel(s), tm = _ccTriageModel(s);
-    var cards = rm.items;
-    var pg = useState(CC_OVERVIEW_PAGE), limit = pg[0], setLimit = pg[1];
-    var fi = useState(0), focusIdx = fi[0], setFocusIdx = fi[1];
-    var gridRef = useRef(null), cardRefs = useRef([]), secRef = useRef(null);
-    // keep clear of the floating left rail/panel and the right Details panel
+  // Sets --cc-ov-left / --cc-ov-right on an element over the 3D view, so it
+  // keeps clear of the floating left rail/panel and the right Details panel.
+  function useCcFreeArea(secRef) {
     useEffect(function(){
       function fit(){
         var el = secRef.current; if (!el || !el.parentElement) return;
@@ -33299,7 +33325,17 @@ function startApp() {
       window.addEventListener('resize', fit);
       var iv = setInterval(fit, 1000); // panels open/close without resizing the window
       return function(){ if (ro) ro.disconnect(); window.removeEventListener('resize', fit); clearInterval(iv); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- secRef is a ref
     }, []);
+  }
+  function ClashOverview(props) {
+    var s = props.s, d = props.d;
+    var rm = _ccReviewModel(s), tm = _ccTriageModel(s);
+    var cards = rm.items;
+    var pg = useState(CC_OVERVIEW_PAGE), limit = pg[0], setLimit = pg[1];
+    var fi = useState(0), focusIdx = fi[0], setFocusIdx = fi[1];
+    var gridRef = useRef(null), cardRefs = useRef([]), secRef = useRef(null);
+    useCcFreeArea(secRef);
     // a bigger idle slice while the cards are on screen (the busy rules —
     // detection, interaction, hidden tab — still gate every slice)
     useEffect(function(){
@@ -35532,6 +35568,623 @@ function startApp() {
         </div>`;
       })}</div>`}
     </div>`;
+  }
+
+  // ── Model check: rule sets, classes, takeoff (docs/INTERNALS.md §21.74) ──
+  // Engine: addons/checks.js (window._ccChecks, loaded when the panel opens).
+  // Project data: state.checks = {sets, classes, takeoffs, active, decisions,
+  // last, hist}; the results of the last run are session state (checkRun).
+  // The panel and the takeoff table are all the UI there is.
+
+  var _CC_CK_MODES = ['add','and','not'], _CC_CK_OPS = ['is','isnt','has','set','unset','gte','lte'];
+  function _ccCkList(s, k) { return (s.checks && s.checks[k]) || []; }
+  function _ccCkPacks() { return window._ccGetCountryPacks() || []; }
+  function _ccCkEnv(s) {
+    return {
+      classes: _ccCkList(s, 'classes'),
+      geo: { tris: _getWorldTris, origin: function() { var o = window._ccWorldOrigin ? window._ccWorldOrigin() : null; return Array.isArray(o) ? o : o ? [o.x || 0, o.y || 0, o.z || 0] : [0, 0, 0]; },
+        dist: function(a, b, max) { return _meshMinDist(a, b, max); } },
+      discipline: function(el, m) { return _ccElementDiscipline(el, m && m.discipline); },
+      codeKeys: _ccCkPacks().reduce(function(l, p) { ((p.naming && p.naming.classificationKeys) || []).forEach(function(c) { l = l.concat(c.keys || []); }); return l; }, []),
+      storeys: function(m) { return _ccCollectStoreys([m]).map(function(x) { return {name:x.name, y:x.elevation}; }); },
+      ids: function(xml, models) {
+        var p = window._ccParseIDS && window._ccParseIDS(xml);
+        if (!p || p.error) throw new Error((p && p.error) || 'IDS');
+        return window._ccRunIDS(p.specs, models).results.map(function(r) { return {modelId:r.modelId, expressId:r.elementId, spec:r.specName, text:r.ruleDesc}; });
+      }
+    };
+  }
+  function _ccCkModels(s) { return (s.models || []).filter(function(m) { return m.visible !== false && !m._stub; }); }
+  // One context per (visible models, classes): counts while a rule is typed,
+  // class lists and colours read the same one.
+  var _ccCkMemo = {key:[], ctx:null};
+  function _ccCkCtx(s) {
+    if (!window._ccChecks) return null;
+    var ms = _ccCkModels(s), key = [_ccCkList(s, 'classes')];
+    ms.forEach(function(m) { key.push(m.elements, m._propsVersion || 0); });
+    if (_ccCkMemo.ctx && key.length === _ccCkMemo.key.length && key.every(function(k, i) { return k === _ccCkMemo.key[i]; })) return _ccCkMemo.ctx;
+    _ccCkMemo = {key:key, ctx:window._ccChecks.context(ms, _ccCkEnv(s))};
+    return _ccCkMemo.ctx;
+  }
+  // Value of a '@…' / '#…' key for colour by property.
+  function _ccCkColorValue(s, m, el, key) {
+    var ctx = _ccCkCtx(s);
+    if (!ctx) return null;
+    if (!ctx.byEl) { ctx.byEl = new Map(); ctx.items.forEach(function(it) { ctx.byEl.set(it.el, it); }); }
+    var it = ctx.byEl.get(el), v = it ? window._ccChecks.value(ctx, it, key) : null;
+    return v === '' || v == null ? null : typeof v === 'number' ? String(Math.round(v * 1e3) / 1e3) : v;
+  }
+
+  function _ccCkColor(d, key) { if (_unghostAll) _unghostAll(); d({t:A.COLOR_BY_PROPERTY, v:key}); }
+
+  function _ccCkKeyName(s, key) {
+    var k = String(key || '');
+    if (k.slice(0, 7) === '@class:') { var c = _ccCkList(s, 'classes').find(function(x) { return x.id === k.slice(7); }); return _cc_t('check.key.class','Class: {name}',{name:c ? c.name : k.slice(7)}); }
+    switch (k) {
+      case '@type': return _cc_t('check.key.type','IFC type'); case '@predef': return _cc_t('check.key.predef','Predefined type');
+      case '@name': return _cc_t('check.key.name','Name'); case '@longName': return _cc_t('check.key.longName','Long name (room)');
+      case '@typeName': return _cc_t('check.key.typeName','Type'); case '@desc': return _cc_t('check.key.desc','Description');
+      case '@storey': return _cc_t('check.key.storey','Storey'); case '@model': return _cc_t('check.key.model','Model');
+      case '@discipline': return _cc_t('check.key.discipline','Discipline'); case '@material': return _cc_t('check.key.material','Material');
+      case '@guid': return _cc_t('check.key.guid','GlobalId'); case '@code': return _cc_t('check.key.code','Classification code');
+      case '@system': return _cc_t('check.key.system','System'); case '@zone': return _cc_t('check.key.zone','Zone');
+      case '@room': return _cc_t('check.key.room','Room it is in');
+      case '#count': return _cc_t('check.key.count','Number'); case '#area': return _cc_t('check.key.area','Area');
+      case '#volume': return _cc_t('check.key.volume','Volume'); case '#length': return _cc_t('check.key.length','Length');
+      case '#width': return _cc_t('check.key.width','Width or thickness'); case '#height': return _cc_t('check.key.height','Height');
+      case '#weight': return _cc_t('check.key.weight','Weight'); case '#perimeter': return _cc_t('check.key.perimeter','Perimeter');
+    }
+    return k;
+  }
+  var _CC_CK_KEYS = ['@type','@typeName','@name','@longName','@storey','@room','@material','@discipline','@model','@code','@system','@zone','@predef','@desc','@guid','#area','#volume','#length','#width','#height','#perimeter','#weight'];
+  function _ccCkKeys(s) {
+    return _CC_CK_KEYS.concat(_ccCkList(s, 'classes').map(function(c) { return '@class:' + c.id; })).map(function(k) { return {key:k, label:_ccCkKeyName(s, k)}; })
+      .concat(_ccPropertyKeys(s.models).slice(0, 800).map(function(k) { return {key:k.key, label:k.key}; }));
+  }
+  function _ccCkOp(op) {
+    switch (op) {
+      case 'isnt': return _cc_t('check.op.isnt','is not'); case 'has': return _cc_t('check.op.has','contains');
+      case 'set': return _cc_t('check.op.set','is filled'); case 'unset': return _cc_t('check.op.unset','is empty');
+      case 'gte': return _cc_t('check.op.gte','is at least'); case 'lte': return _cc_t('check.op.lte','is at most');
+    }
+    return _cc_t('check.op.is','is');
+  }
+  function _ccCkFmt(s, v, kind, unit) {
+    if (v == null) return '';
+    if (typeof v !== 'number') return String(v);
+    if (unit) return v + ' ' + unit;
+    return kind === 'l' ? _ccFmtLength(v, s) : kind === 'a' ? _ccFmtArea(v, s) : kind === 'v' ? _ccFmtVolume(v, s) : String(Math.round(v * 1e3) / 1e3);
+  }
+  function _ccCkType(t) { return t ? _ccIfcTypeWord(t) : ''; }
+  // What is wrong, in one sentence.
+  function _ccCkText(s, r, rule) {
+    var v = _ccCkFmt(s, r.val, r.kind, r.unit), lim = _ccCkFmt(s, typeof r.lim === 'string' && r.kind && window._ccChecks.num(r.lim) != null && /^(gte|lte)$/.test((rule || {}).op) ? window._ccChecks.num(r.lim) : r.lim, r.kind, r.unit);
+    var o = r.other ? (r.other.name || _ccCkType(r.other.type)) : '', key = _ccCkKeyName(s, (rule || {}).key);
+    switch (r.c) {
+      case 'missing': return _cc_t('check.res.missing','{key} is empty',{key:key});
+      case 'wrong': return rule && rule.kind === 'agree' ? _cc_t('check.res.agree','{key} is {v}, {key2} is {lim}',{key:key, v:v, key2:_ccCkKeyName(s, rule.key2), lim:lim}) : _cc_t('check.res.wrong','{key} is {v}',{key:key, v:v}) + (rule && /^(gte|lte)$/.test(rule.op) ? ' (' + (rule.op === 'gte' ? '≥ ' : '≤ ') + lim + ')' : '');
+      case 'differs': return _cc_t('check.res.differs','{group}: {key} is {v}, on most it is {lim}',{group:r.text, key:key, v:v || _cc_t('check.empty','empty'), lim:lim || _cc_t('check.empty','empty')});
+      case 'double': return _cc_t('check.res.double','{key} {v} is used {n} times',{key:key, v:v, n:r.refs.length});
+      case 'close': return r.val ? _cc_t('check.res.close','{v} from {other}, needs {lim}',{v:v, other:o, lim:lim}) : _cc_t('check.res.through','Touches or goes through {other}',{other:o});
+      case 'far': return r.val == null ? _cc_t('check.res.none','Nothing found near it') : _cc_t('check.res.far','{v} from {other}, at most {lim}',{v:v, other:o, lim:lim});
+      case 'blocked': return _cc_t('check.res.blocked','{other} stands {v} in front, {lim} must be free',{other:o, v:v, lim:lim});
+      case 'outside': return _cc_t('check.res.outside','{v} lies inside, at least {lim} needed',{v:v, lim:lim + ' %'});
+      case 'overlap': return _cc_t('check.res.overlap','{v} overlaps, mostly with {other}',{v:v, other:o});
+      case 'toofew': return (r.text ? r.text + ': ' : '') + _cc_t('check.res.toofew','{v} found, {lim} needed',{v:v, lim:lim});
+      case 'toomany': return (r.text ? r.text + ': ' : '') + _cc_t('check.res.toomany','{v} found, at most {lim}',{v:v, lim:lim});
+      case 'nostorey': return _cc_t('check.res.nostorey','Has no storey');
+      case 'above': return _cc_t('check.res.above','Starts {v} above the next storey after {lim}',{v:v, lim:lim});
+      case 'below': return _cc_t('check.res.below','Ends {v} below storey {lim}',{v:v, lim:lim});
+      case 'small': return _cc_t('check.res.small','{v}, the list says {lim}',{v:v, lim:lim});
+      case 'large': return _cc_t('check.res.small','{v}, the list says {lim}',{v:v, lim:lim});
+      case 'notlisted': return _cc_t('check.res.notlisted','Not in the room list');
+    }
+    return r.text || r.c;
+  }
+  function _ccCkProblem(p) {
+    switch (p) {
+      case 'key': return _cc_t('check.problem.key','Choose a property.'); case 'value': return _cc_t('check.problem.value','Enter a value.');
+      case 'number': return _cc_t('check.problem.number','Enter a number.'); case 'to': return _cc_t('check.problem.to','Choose the other elements.');
+      case 'models': return _cc_t('check.problem.models','Compares models with each other: open two or more.');
+      case 'rows': return _cc_t('check.problem.rows','Paste the room list.'); case 'file': return _cc_t('check.problem.file','Choose an IDS file.');
+    }
+    return p ? _cc_t('check.problem.kind','This rule needs a newer version of ClashControl.') : '';
+  }
+  function _ccCkKind(k) {
+    switch (k) {
+      case 'value': return _cc_t('check.kind.value','A property is filled or has a value'); case 'agree': return _cc_t('check.kind.agree','Two properties say the same');
+      case 'alike': return _cc_t('check.kind.alike','Equal elements have equal properties'); case 'unique': return _cc_t('check.kind.unique','A value is used only once');
+      case 'gap': return _cc_t('check.kind.gap','Distance: stay clear of'); case 'reach': return _cc_t('check.kind.reach','Distance: must be near or touch');
+      case 'front': return _cc_t('check.kind.front','Free space in front'); case 'inside': return _cc_t('check.kind.inside','Lies inside other elements');
+      case 'holds': return _cc_t('check.kind.holds','Number of elements in a room'); case 'program': return _cc_t('check.kind.program','Rooms match a room list');
+      case 'storey': return _cc_t('check.kind.storey','Stands on its own storey'); case 'ids': return _cc_t('check.kind.ids','IDS file');
+    }
+    return k;
+  }
+  // The latest run against the decisions, once per (run, decisions).
+  var _ccCkViewMemo = {};
+  function _ccCkView(s) {
+    var run = s.checkRun, dec = (s.checks && s.checks.decisions) || {};
+    if (!run) return null;
+    if (_ccCkViewMemo.run === run && _ccCkViewMemo.dec === dec) return _ccCkViewMemo.out;
+    var out = {status:new Map(), n:{open:0, ok:0, fix:0, fresh:0}};
+    run.results.forEach(function(r) {
+      var st = window._ccChecks.status(r, dec);
+      out.status.set(r, st);
+      out.n[st === 'changed' ? 'open' : st]++;
+      if (run.fresh[r.k]) out.n.fresh++;
+    });
+    _ccCkViewMemo = {run:run, dec:dec, out:out};
+    return out;
+  }
+  function _ccCkDecide(s, results, what, note) {
+    var before = (s.checks && s.checks.decisions) || {}, items = results.map(function(r) { return {k:r.k, val:r.val}; });
+    var dec = what ? {d:what, by:(typeof _ccChangelogUser === 'string' && _ccChangelogUser.trim()) || '', at:Date.now(), note:note || ''} : null;
+    window._ccDispatch({t:A.DECIDE_CHECKS, v:items, dec:dec});
+    if (window._ccPushUndoable) window._ccPushUndoable({label:_cc_t('check.undo','Decision'), undo:function() { window._ccDispatch({t:A.SET_CHECKS, v:{decisions:before}}); }, redo:function() { window._ccDispatch({t:A.DECIDE_CHECKS, v:items, dec:dec}); }});
+  }
+  function _ccCkShow(s, refs, fly) {
+    if (!refs.length) return;
+    // outlined (rooms appear that way too); the other side of a pair in its own colour
+    if (refs.length <= 300 && _highlightRefs) _highlightRefs(fly.pair && refs.length === 2 ? refs.map(function(r, i) { return Object.assign({role:i ? 'B' : 'A'}, r); }) : refs, true);
+    else if (_ghostOthers) _ghostOthers(refs);
+    if (fly.pt && _flyToElements) _flyToElements(refs, fly.pt === true ? null : new THREE.Vector3(fly.pt[0], fly.pt[1], fly.pt[2]));
+    invalidate(3);
+  }
+  // Results → one issue; it carries the elements, so BCF, comments and 3D work.
+  function _ccCkIssue(s, results, rule, title) {
+    var a = results[0], refs = [], gids = [];
+    results.forEach(function(r) { r.refs.forEach(function(x) { refs.push(x); }); gids = gids.concat(r.g); });
+    var one = results.length === 1;
+    window._ccDispatch({t:A.ADD_ISSUE, v:{
+      id:uid(), source:'model_check', type:'soft', status:'open', category:'quality', assignee:'', dueDate:'', createdAt:new Date().toISOString(),
+      title:one ? (a.name + ': ' + _ccCkText(s, a, rule)) : (rule.name + ': ' + title + ' (' + results.length + ')'),
+      description:rule.name + '\n\n' + results.slice(0, 30).map(function(r) { return '- ' + (r.name || '') + (r.storey ? ' (' + r.storey + ')' : '') + ': ' + _ccCkText(s, r, rule); }).join('\n') + (results.length > 30 ? '\n… +' + (results.length - 30) : ''),
+      priority:a.sev === 'critical' ? 'high' : a.sev === 'minor' ? 'low' : 'medium',
+      elemA:refs[0] && refs[0].expressId, modelAId:refs[0] && refs[0].modelId, elemB:refs[1] && refs[1].expressId, modelBId:refs[1] && refs[1].modelId,
+      _groupedElems:refs.length > 2 ? refs.slice(2).filter(function(x) { return x.modelId === refs[0].modelId; }).map(function(x) { return x.expressId; }) : undefined, _groupHub:refs.length > 2 ? 'B' : undefined,
+      point:a.pt, storey:a.storey, qualityGids:gids, checkKeys:results.map(function(r) { return r.k; })
+    }});
+  }
+  function _ccCkFile(name, ext) { return name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() + '-' + new Date().toISOString().slice(0, 10) + ext; }
+  function _ccCkReport(s) {
+    var run = s.checkRun, set = _ccCkList(s, 'sets').find(function(x) { return x.id === (run && run.set); }), view = _ccCkView(s), dec = (s.checks || {}).decisions || {};
+    if (!run || !set) return;
+    var word = {open:_cc_t('check.st.open','Open'), changed:_cc_t('check.st.changed','Open: changed since the decision'), ok:_cc_t('check.st.ok','Accepted'), fix:_cc_t('check.st.fix','To fix')};
+    var B = function(x) { return {v:x, b:true}; }, day = function(t) { return t ? new Date(t).toISOString().slice(0, 10) : ''; };
+    var sum = [[B(set.name)], [_cc_t('check.rep.models','Models'), run.models.join(', ')], [_cc_t('check.rep.date','Checked'), new Date(run.at).toLocaleString()], [],
+      [_cc_t('check.rep.rule','Rule'), _cc_t('check.rep.checked','Checked elements'), word.open, word.fix, word.ok, _cc_t('check.new','New'), _cc_t('check.rep.remark','Remark')].map(B)];
+    set.rules.forEach(function(r) {
+      var rec = run.rules[r.id], n = {open:0, fix:0, ok:0, changed:0}, fresh = 0;
+      if (r.off) { sum.push([r.name, null, null, null, null, null, _cc_t('check.off','Off')]); return; }
+      run.results.forEach(function(x) { if (x.r !== r.id) return; n[view.status.get(x)]++; if (run.fresh[x.k]) fresh++; });
+      sum.push([r.name, rec ? rec.checked : null, n.open + n.changed, n.fix, n.ok, fresh, rec ? (rec.error || _ccCkProblem(rec.problem) || (rec.checked ? '' : _cc_t('check.noneToCheck','Nothing to check in these models'))) : '']);
+    });
+    var rows = [[_cc_t('check.rep.rule','Rule'), _cc_t('check.rep.severity','Severity'), _cc_t('check.rep.status','Status'), _cc_t('check.rep.result','Result'), _cc_t('check.key.name','Name'), _cc_t('check.key.type','IFC type'), _cc_t('check.key.storey','Storey'), _cc_t('check.key.model','Model'),
+      _cc_t('check.rep.note','Note'), _cc_t('check.rep.by','Decided by'), _cc_t('check.rep.on','Decided on'), _cc_t('check.rep.since','Found since'), 'GlobalId'].map(B)];
+    run.results.forEach(function(x) {
+      var r = set.rules.find(function(q) { return q.id === x.r; }) || {}, dd = dec[x.k] || {};
+      rows.push([r.name, _ccPrSevWord(x.sev), word[view.status.get(x)], _ccCkText(s, x, r), x.name, x.type, x.storey, x.model, dd.note, dd.by, day(dd.at), day(run.seen[x.k]), x.g.slice(0, 20).join(' ')]);
+    });
+    window._ccChecks.xlsx(JSZip, [{name:_cc_t('check.rep.summary','Summary'), rows:sum, widths:[46, 40, 12, 12, 12, 12, 50]}, {name:_cc_t('check.rep.results','Results'), head:1, rows:rows, widths:[34, 10, 14, 48, 32, 18, 16, 24, 30, 16, 12, 12, 28]}])
+      .then(function(b) { _dlBlob(b, _ccCkFile(set.name, '.xlsx')); });
+  }
+
+  // for the AI commands (addons/smart-bridge.js)
+  window._ccModelCheck = {models:_ccCkModels, env:_ccCkEnv, run:_ccCkRun, view:_ccCkView, text:_ccCkText, decide:_ccCkDecide, starters:_ccCkStarters, column:_ccCkColName};
+
+  // ── Fields ──
+  var S_CK_IN = Object.assign({}, S_INPUT, {fontSize:'var(--text-xs)',padding:'var(--space-1) var(--space-2)',borderRadius:'var(--radius-sm)',minWidth:0});
+  var S_CK_LABEL = {display:'flex',flexDirection:'column',gap:'var(--space-1)',fontSize:'var(--text-xs)',color:'var(--text-secondary)',minWidth:0};
+  var S_CK_HINT = {fontSize:'var(--text-xs)',color:'var(--text-muted)',lineHeight:'var(--leading-base)'};
+  // A key as a word the user picks or types; an unknown word is a property name.
+  function CkKey(props) {
+    var s = props.s, st = useState(null), typed = st[0], setTyped = st[1];
+    function commit(v) { v = v.trim(); setTyped(null); var hit = props.keys.find(function(k) { return k.label.toLowerCase() === v.toLowerCase(); }); if (v !== _ccCkKeyName(s, props.value)) props.onChange(hit ? hit.key : v); }
+    return html`<input list="cc-ck-keys" data-cc-ck-key="1" aria-label=${props.label || _cc_t('check.property','Property')} placeholder=${props.label || _cc_t('check.property','Property')} style=${S_CK_IN}
+      value=${typed != null ? typed : _ccCkKeyName(s, props.value)} onInput=${function(e) { var v = e.target.value; setTyped(v); if (props.keys.some(function(k) { return k.label === v; })) commit(v); }}
+      onBlur=${function(e) { if (typed != null) commit(e.target.value); }} onKeyDown=${function(e) { if (e.key === 'Enter') { e.preventDefault(); commit(e.target.value); } }} />`;
+  }
+  // Which elements: lines read top to bottom, with the number they give now.
+  function CkFilter(props) {
+    var s = props.s, f = props.value && props.value.length ? props.value : [{mode:'add', type:'', key:''}];
+    var ctx = _ccCkCtx(s), sig = JSON.stringify(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sig is the filter as text; ctx changes with the models and classes
+    var hits = useMemo(function() { return ctx ? window._ccChecks.select(ctx, f) : []; }, [ctx, sig]);
+    function set(i, u) { props.onChange(f.map(function(c, j) { return j === i ? Object.assign({}, c, u) : c; })); }
+    return html`<div data-cc-ck-filter=${props.id} style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)'}}>
+      <div style=${{display:'flex',alignItems:'center',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><span style=${{flex:1}}>${props.label}</span>
+        <button type="button" data-cc-ck-count=${hits.length} style=${S_BTN_GHOST_SM} disabled=${!hits.length} title=${_cc_t('check.showIn3d','Show in 3D')}
+          onClick=${function() { _ccCkShow(s, hits.map(function(it) { return {modelId:it.m.id, expressId:it.el.expressId}; }), {}); }}>${hits.length === 1 ? _cc_t('check.elementOne','1 element') : _cc_t('check.elements','{n} elements',{n:hits.length})}</button></div>
+      ${f.map(function(c, i) {
+        var hasVal = c.key && c.op !== 'set' && c.op !== 'unset';
+        return html`<div key=${i} style=${{display:'grid',gridTemplateColumns:'5.2rem minmax(0,1fr) auto',gap:'var(--space-1)',alignItems:'center'}}>
+          <select aria-label=${_cc_t('check.lineMode','What this line does')} value=${c.mode || 'add'} onChange=${function(e) { set(i, {mode:e.target.value}); }} style=${S_CK_IN}>
+            ${_CC_CK_MODES.map(function(m) { return html`<option key=${m} value=${m}>${m === 'add' ? _cc_t('check.mode.add','Take') : m === 'and' ? _cc_t('check.mode.and','Only') : _cc_t('check.mode.not','Without')}</option>`; })}</select>
+          <input list="cc-ck-types" aria-label=${_cc_t('check.key.type','IFC type')} placeholder=${_cc_t('check.anyType','Any IFC type')} value=${c.type || ''} onInput=${function(e) { set(i, {type:e.target.value}); }} style=${S_CK_IN} />
+          <button type="button" aria-label=${_cc_t('check.removeLine','Remove line')} title=${_cc_t('check.removeLine','Remove line')} style=${S_BTN_GHOST_SM} onClick=${function() { props.onChange(f.filter(function(_, j) { return j !== i; })); }}>×</button>
+          <span></span><div style=${{display:'flex',gap:'var(--space-1)',gridColumn:'2 / 4'}}>
+            <div style=${{flex:'2 1 0',minWidth:0}}><${CkKey} s=${s} keys=${props.keys} value=${c.key || ''} label=${_cc_t('check.andProperty','and property (optional)')} onChange=${function(k) { set(i, {key:k, op:c.op || (k ? 'is' : undefined)}); }} /></div>
+            ${c.key && html`<select aria-label=${_cc_t('check.condition','Condition')} value=${c.op || 'is'} onChange=${function(e) { set(i, {op:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {flex:'1 1 0'})}>${_CC_CK_OPS.map(function(o) { return html`<option key=${o} value=${o}>${_ccCkOp(o)}</option>`; })}</select>`}
+            ${hasVal && html`<input aria-label=${_cc_t('check.value','Value')} placeholder=${_cc_t('check.value','Value')} value=${c.val == null ? '' : c.val} onInput=${function(e) { set(i, {val:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {flex:'1 1 0'})} />`}
+          </div></div>`;
+      })}
+      <div><button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { props.onChange(f.concat([{mode:f.length ? 'and' : 'add'}])); }}>+ ${_cc_t('check.addLine','Add line')}</button></div>
+    </div>`;
+  }
+  // Metres in the rule, millimetres on screen.
+  function CkMm(props) {
+    return html`<label style=${Object.assign({flex:'1 1 7rem'}, S_CK_LABEL)}><span>${props.label}</span><input type="number" min="0" step="any" value=${props.value == null || props.value === '' ? '' : Math.round(props.value * 1e4) / 10}
+      placeholder=${props.hint || ''} onInput=${function(e) { props.onChange(e.target.value === '' ? null : +e.target.value / 1000); }} style=${S_CK_IN} /></label>`;
+  }
+  function CkNum(props) {
+    return html`<label style=${Object.assign({flex:'1 1 7rem'}, S_CK_LABEL)}><span>${props.label}</span><input type="number" min="0" step="any" value=${props.value == null ? '' : props.value} onInput=${function(e) { props.onChange(e.target.value === '' ? null : +e.target.value); }} style=${S_CK_IN} /></label>`;
+  }
+  function CkSelect(props) {
+    return html`<label style=${Object.assign({flex:'1 1 7rem'}, S_CK_LABEL)}><span>${props.label}</span><select value=${props.value} onChange=${function(e) { props.onChange(e.target.value); }} style=${S_CK_IN}>${props.options.map(function(o) { return html`<option key=${o[0]} value=${o[0]}>${o[1]}</option>`; })}</select></label>`;
+  }
+
+  function CkRuleEditor(props) {
+    var s = props.s, st = useState(function() { return Object.assign({kind:'value', op:'set', on:[], sev:'auto', name:''}, props.rule); }), r = st[0], setR = st[1];
+    function set(u) { setR(function(p) { return Object.assign({}, p, u); }); }
+    var problem = window._ccChecks.problem(r), k = r.kind, dirs = [['any',_cc_t('check.dir.any','In every direction')],['above',_cc_t('check.dir.above','Above it')],['below',_cc_t('check.dir.below','Below it')],['side',_cc_t('check.dir.side','Beside it')]];
+    var ROW = {display:'flex',gap:'var(--space-2)',flexWrap:'wrap'}, others = props.set.rules.filter(function(x) { return x.id !== r.id; });
+    var key = function(field, label) { return html`<label style=${Object.assign({flex:'1 1 9rem'}, S_CK_LABEL)}><span>${label}</span><${CkKey} s=${s} keys=${props.keys} value=${r[field] || ''} onChange=${function(v) { var u = {}; u[field] = v; set(u); }} /></label>`; };
+    return html`<form data-cc-ck-rule-editor="1" onSubmit=${function(e) { e.preventDefault(); if (!problem) props.onSave(Object.assign({}, r, {id:r.id || uid(), name:r.name.trim() || _ccCkKind(k)})); }}
+      style=${{display:'flex',flexDirection:'column',gap:'var(--space-3)',padding:'var(--space-3)',background:'var(--bg-secondary)',border:'1px solid var(--border)',borderRadius:'var(--radius-md)',margin:'var(--space-2) var(--space-3)'}}>
+      <label style=${S_CK_LABEL}><span>${_cc_t('check.ruleName','Name')}</span><input data-cc-ck-name="1" value=${r.name} placeholder=${_ccCkKind(k)} onInput=${function(e) { set({name:e.target.value}); }} style=${S_CK_IN} /></label>
+      <div style=${ROW}><${CkSelect} label=${_cc_t('check.whatCheck','What to check')} value=${k} onChange=${function(v) { set({kind:v}); }} options=${window._ccChecks.kinds.map(function(x) { return [x, _ccCkKind(x)]; })} /></div>
+      ${k !== 'program' && html`<${CkFilter} id="on" s=${s} keys=${props.keys} label=${k === 'holds' ? _cc_t('check.whichRooms','Which rooms') : _cc_t('check.which','Which elements')} value=${r.on} onChange=${function(v) { set({on:v}); }} />`}
+      ${k === 'value' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}
+        <${CkSelect} label=${_cc_t('check.condition','Condition')} value=${r.op || 'set'} onChange=${function(v) { set({op:v}); }} options=${_CC_CK_OPS.map(function(o) { return [o, _ccCkOp(o)]; })} />
+        ${!/^(set|unset)$/.test(r.op || 'set') && html`<label style=${Object.assign({flex:'1 1 7rem'}, S_CK_LABEL)}><span>${_cc_t('check.value','Value')}</span><input data-cc-ck-val="1" value=${r.val == null ? '' : r.val} onInput=${function(e) { set({val:e.target.value}); }} style=${S_CK_IN} /></label>`}</div>
+        <div style=${S_CK_HINT}>${_cc_t('check.valueHint','Use * for any text and ; between allowed values. Lengths may have a unit, like 900 mm.')}</div>`}
+      ${k === 'agree' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}<${CkSelect} label=${_cc_t('check.condition','Condition')} value=${r.op || 'is'} onChange=${function(v) { set({op:v}); }} options=${['is','isnt','gte','lte','has'].map(function(o) { return [o, _ccCkOp(o)]; })} />${key('key2', _cc_t('check.property2','Other property'))}</div>`}
+      ${k === 'alike' && html`<div style=${ROW}>${key('by', _cc_t('check.sameBy','Elements with the same'))}${key('key', _cc_t('check.sameKey','have the same'))}</div>`}
+      ${k === 'unique' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}</div><label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!r.perModel} onChange=${function(e) { set({perModel:e.target.checked}); }} />${_cc_t('check.perModel','Look at each model on its own')}</label>`}
+      ${/^(gap|reach|front|inside|holds)$/.test(k) && html`<${CkFilter} id="to" s=${s} keys=${props.keys} value=${r.to} onChange=${function(v) { set({to:v}); }}
+        label=${k === 'gap' ? _cc_t('check.to.gap','Stay clear of') : k === 'reach' ? _cc_t('check.to.reach','Must be near') : k === 'front' ? _cc_t('check.to.front','What must not stand in front') : k === 'inside' ? _cc_t('check.to.inside','Lie inside') : _cc_t('check.to.holds','Elements to count')} />`}
+      ${/^(gap|reach|front|inside)$/.test(k) && html`<label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!r.cross} onChange=${function(e) { set({cross:e.target.checked}); }} />${_cc_t('check.cross','Only between different models')}</label>`}
+      ${k === 'gap' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.minDist','Smallest distance (mm)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkSelect} label=${_cc_t('check.direction','Direction')} value=${r.dir || 'any'} onChange=${function(v) { set({dir:v}); }} options=${dirs} /></div>`}
+      ${k === 'reach' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.maxDist','Largest distance (mm), 0 = touch')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkSelect} label=${_cc_t('check.direction','Direction')} value=${r.dir || 'any'} onChange=${function(v) { set({dir:v}); }} options=${dirs} /></div>`}
+      ${k === 'front' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.depth','Depth (mm)')} value=${r.depth} onChange=${function(v) { set({depth:v}); }} /><${CkMm} label=${_cc_t('check.frontWidth','Width (mm)')} hint=${_cc_t('check.own','own size')} value=${r.width} onChange=${function(v) { set({width:v}); }} /><${CkMm} label=${_cc_t('check.frontHeight','Height (mm)')} hint=${_cc_t('check.own','own size')} value=${r.height} onChange=${function(v) { set({height:v}); }} />
+        <${CkSelect} label=${_cc_t('check.sides','Side')} value=${r.sides || 'both'} onChange=${function(v) { set({sides:v}); }} options=${[['both',_cc_t('check.sides.both','Both sides free')],['one',_cc_t('check.sides.one','One side free is enough')]]} /></div>`}
+      ${k === 'inside' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.minShare','At least (% of the volume)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.maxShare','At most (% of the volume)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
+      ${k === 'holds' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.atLeast','At least')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.atMost','At most')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
+      ${k === 'storey' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.storeyTol','Allowed below its storey (mm)')} value=${r.tol == null ? .5 : r.tol} onChange=${function(v) { set({tol:v}); }} /></div>`}
+      ${k === 'program' && html`<label style=${S_CK_LABEL}><span>${_cc_t('check.program','Room list: copy three columns from Excel (room, number, area in m²)')}</span>
+          <textarea data-cc-ck-program="1" rows="6" defaultValue=${(r.rows || []).map(function(x) { return [x.name, x.n, x.area].map(function(v) { return v == null ? '' : v; }).join('\t'); }).join('\n')} style=${Object.assign({}, S_CK_IN, {fontFamily:'var(--font-mono)',resize:'vertical'})}
+            onInput=${function(e) { set({rows:window._ccChecks.pasted(e.target.value).map(function(c) { return {name:c[0], n:c[1] || '', area:c[2] || ''}; }).filter(function(x) { return x.name && (window._ccChecks.num(x.n) != null || window._ccChecks.num(x.area) != null); })}); }}></textarea></label>
+        <div style=${ROW}>${key('key', _cc_t('check.programKey','The room name is in'))}<${CkNum} label=${_cc_t('check.areaTol','Area may differ (%)')} value=${r.tol == null ? 5 : r.tol} onChange=${function(v) { set({tol:v}); }} /></div>
+        <div style=${S_CK_HINT}>${_cc_t('check.programCount','{n} lines read.',{n:(r.rows || []).length})}</div>`}
+      ${k === 'ids' && html`<label style=${S_CK_LABEL}><span>${r.file || _cc_t('check.idsFile','IDS file')}</span><input type="file" accept=".ids,.xml" onChange=${function(e) { var f = e.target.files[0]; if (f) f.text().then(function(t) { var p = window._ccParseIDS(t); if (p.error) window._ccToast(p.error); else set({xml:t, file:f.name, name:r.name || p.title || f.name}); }); }} /></label>`}
+      <div style=${ROW}><${CkSelect} label=${_cc_t('check.severity','Severity')} value=${r.sev || 'auto'} onChange=${function(v) { set({sev:v}); }} options=${[['auto',_cc_t('check.sev.auto','By how far it is off')],['critical',_ccPrSevWord('critical')],['major',_ccPrSevWord('major')],['minor',_ccPrSevWord('minor')]]} />
+        ${others.length > 0 && html`<${CkSelect} label=${_cc_t('check.after','Only elements that')} value=${r.after && r.after.rule ? r.after.which + ':' + r.after.rule : ''} onChange=${function(v) { set({after:v ? {which:v.slice(0, v.indexOf(':')), rule:v.slice(v.indexOf(':') + 1)} : null}); }}
+          options=${[['', _cc_t('check.after.all','(all of them)')]].concat(others.map(function(o) { return ['ok:' + o.id, _cc_t('check.after.ok','passed: {rule}',{rule:o.name})]; }), others.map(function(o) { return ['bad:' + o.id, _cc_t('check.after.bad','failed: {rule}',{rule:o.name})]; }))} />`}</div>
+      ${problem && html`<div role="note" style=${S_CK_HINT}>${_ccCkProblem(problem)}</div>`}
+      <div style=${ROW}><button type="submit" data-cc-ck-save="1" disabled=${!!problem} style=${Object.assign({}, S_BTN_PRIMARY_SM, problem ? {opacity:.5, cursor:'not-allowed'} : {})}>${_cc_t('common.save','Save')}</button>
+        <button type="button" style=${S_BTN_SECONDARY_SM} onClick=${props.onCancel}>${_cc_t('common.cancel','Cancel')}</button>
+        ${r.id && html`<button type="button" style=${Object.assign({}, S_BTN_DANGER_GHOST_SM, {marginLeft:'auto'})} onClick=${props.onDelete}>${_cc_t('check.deleteRule','Delete rule')}</button>`}</div>
+    </form>`;
+  }
+
+  // ── Panel ──
+  function _ccCkStarters() {
+    var out = window._ccChecks.starters();
+    _ccCkPacks().forEach(function(p) {
+      var t = p.templates;
+      if (t) ['sets','classes','takeoffs'].forEach(function(k) { (t[k] || []).forEach(function(x) { out[k].push(Object.assign({pack:p.name || p.region}, x)); }); });
+    });
+    return out;
+  }
+  function ModelCheckPanel(props) {
+    var s = props.s, d = props.d, seg = (s.checkView || {}).seg || 'check';
+    var rd = useState(!!window._ccChecks), ready = rd[0], setReady = rd[1];
+    useCcRegion();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loads the engine once, when the panel opens
+    useEffect(function() { if (!ready) window._ccEnsureAddon('checks').then(function() { setReady(!!window._ccChecks); }); }, []);
+    // a project without any checks starts with the office's own (see CkPicker's keep())
+    useEffect(function() {
+      if (Object.keys(s.checks || {}).length) return;
+      try { var o = JSON.parse(localStorage.getItem('cc_check_office') || 'null'); if (o) d({t:A.SET_CHECKS, v:o}); } catch (e) {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- per project: only an empty project gets the office start
+    }, [s.activeProject]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- these are what the keys come from
+    var keys = useMemo(function() { return ready ? _ccCkKeys(s) : []; }, [ready, s.models, (s.checks || {}).classes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the visible models come from s.models
+    var types = useMemo(function() { var t = {}; _ccCkModels(s).forEach(function(m) { m.elements.forEach(function(e) { if (e.props && e.props.ifcType) t[e.props.ifcType] = 1; }); }); return Object.keys(t).sort(); }, [s.models]);
+    if (!ready) return html`<div style=${Object.assign({padding:'var(--space-4)'}, S_CK_HINT)}>${_cc_t('common.loading','Loading…')}</div>`;
+    var SEGS = [['check',_cc_t('check.seg.check','Check')],['classes',_cc_t('check.seg.classes','Classes')],['takeoff',_cc_t('check.seg.takeoff','Takeoff')]];
+    return html`<div data-cc-model-check="1" style=${{display:'flex',flexDirection:'column',minHeight:0,flex:1}}>
+      <datalist id="cc-ck-keys">${keys.map(function(k) { return html`<option key=${k.key} value=${k.label}></option>`; })}</datalist>
+      <datalist id="cc-ck-types">${types.map(function(t) { return html`<option key=${t} value=${t}></option>`; })}</datalist>
+      <div role="tablist" style=${{display:'flex',gap:'var(--space-1)',padding:'var(--space-2) var(--space-3)',borderBottom:'1px solid var(--border-subtle)',flexShrink:0}}>
+        ${SEGS.map(function(x) { return html`<button key=${x[0]} role="tab" aria-selected=${seg === x[0] ? 'true' : 'false'} data-cc-ck-seg=${x[0]} onClick=${function() { d({t:A.CHECK_VIEW, v:{seg:x[0]}}); }}
+          style=${Object.assign({}, S_BTN_SM, {flex:1,background:seg === x[0] ? 'var(--accent-bg-deep)' : 'none',color:seg === x[0] ? 'var(--text-primary)' : 'var(--text-secondary)',fontWeight:'var(--weight-semibold)'})}>${x[1]}</button>`; })}</div>
+      ${!_ccCkModels(s).length ? html`<div style=${Object.assign({padding:'var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.noModel','Open an IFC model to check it, classify it or take off quantities.')}</div>`
+        : seg === 'classes' ? html`<${CkClasses} s=${s} d=${d} keys=${keys} />` : seg === 'takeoff' ? html`<${CkTakeoffs} s=${s} d=${d} keys=${keys} />` : html`<${CkChecks} s=${s} d=${d} keys=${keys} />`}
+    </div>`;
+  }
+  // Pick one of the project's sets / classes / takeoffs, or add one.
+  function CkPicker(props) {
+    var s = props.s, d = props.d, k = props.kind, list = _ccCkList(s, k), op = useState(false), open = op[0], setOpen = op[1], fileRef = useRef(null);
+    function add(x) { var n = JSON.parse(JSON.stringify(x)); delete n.pack; delete n.source; if (list.some(function(q) { return q.id === n.id; })) n.id += '-' + uid(); var v = {}, classes = _ccCkList(s, 'classes').slice(); v[k] = list.concat([n]);
+      // the classes a set or takeoff uses come with it
+      if (k !== 'classes') { _ccCkStarters().classes.forEach(function(c) { if (JSON.stringify(n).indexOf('"@class:' + c.id + '"') >= 0 && !classes.some(function(q) { return q.id === c.id; })) { c = Object.assign({}, c); delete c.pack; classes.push(c); } }); v.classes = classes; }
+      d({t:A.SET_CHECKS, v:v}); props.onPick(n.id); setOpen(false); }
+    function read(e) {
+      var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      f.text().then(function(t) {
+        var j = JSON.parse(t), v = {}; if (!j || j.format !== 'clashcontrol-check') throw new Error('format');
+        ['sets','classes','takeoffs'].forEach(function(q) { if (!Array.isArray(j[q])) return; var mine = _ccCkList(s, q); v[q] = mine.filter(function(x) { return !j[q].some(function(y) { return y.id === x.id; }); }).concat(j[q].filter(function(y) { return y && y.id && y.name; })); });
+        d({t:A.SET_CHECKS, v:v}); if (j[k] && j[k][0]) props.onPick(j[k][0].id); setOpen(false);
+      }).catch(function() { window._ccToast(_cc_t('check.badTemplate','This is not a ClashControl template file.')); });
+    }
+    function write() { _dlBlob(new Blob([JSON.stringify({format:'clashcontrol-check', version:1, sets:_ccCkList(s, 'sets'), classes:_ccCkList(s, 'classes'), takeoffs:_ccCkList(s, 'takeoffs')}, null, 1)], {type:'application/json'}), 'clashcontrol-template.json'); setOpen(false); }
+    function keep() { try { localStorage.setItem('cc_check_office', JSON.stringify({sets:_ccCkList(s, 'sets'), classes:_ccCkList(s, 'classes'), takeoffs:_ccCkList(s, 'takeoffs')})); window._ccToast(_cc_t('check.kept','New projects on this computer start with these sets, classes and takeoffs.')); } catch (e) { window._ccToast(_cc_t('check.notKept','There is no room to keep this in the browser.')); } setOpen(false); }
+    var ITEM = Object.assign({}, S_BTN_SM, {display:'block',width:'100%',textAlign:'left',background:'none',color:'var(--text-primary)'}), HEAD = Object.assign({padding:'var(--space-2) var(--space-2) var(--space-1)'}, S_SECTION_LABEL);
+    return html`<div style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)',flex:1,minWidth:0}}>
+      <div style=${{display:'flex',gap:'var(--space-1)'}}>
+        ${list.length > 0 && html`<select data-cc-ck-pick=${k} aria-label=${props.label} value=${props.value || ''} onChange=${function(e) { props.onPick(e.target.value); }} style=${Object.assign({}, S_CK_IN, {flex:1})}>${list.map(function(x) { return html`<option key=${x.id} value=${x.id}>${x.name}</option>`; })}</select>`}
+        <button type="button" data-cc-ck-add=${k} aria-expanded=${open ? 'true' : 'false'} onClick=${function() { setOpen(!open); }} style=${list.length ? S_BTN_SECONDARY_SM : Object.assign({}, S_BTN_PRIMARY_SM, {flex:1})}>${list.length ? '+' : props.addLabel}</button></div>
+      ${open && html`<div style=${{border:'1px solid var(--border)',borderRadius:'var(--radius-md)',background:'var(--bg-secondary)',padding:'var(--space-1)',maxHeight:'50vh',overflowY:'auto'}}>
+        <div style=${HEAD}>${_cc_t('check.readyMade','Ready-made')}</div>
+        ${_ccCkStarters()[k].map(function(x) { return html`<button key=${(x.pack || '') + x.id} type="button" data-cc-ck-starter=${x.id} style=${ITEM} onClick=${function() { add(x); }}>${x.name}${x.pack ? html`<span style=${{color:'var(--text-muted)'}}> · ${x.pack}</span>` : ''}</button>`; })}
+        <div style=${HEAD}>${_cc_t('check.own2','Own')}</div>
+        <button type="button" data-cc-ck-empty=${k} style=${ITEM} onClick=${function() { add(Object.assign({id:uid(), name:props.newName}, props.empty)); }}>${_cc_t('check.emptyOne','Start empty')}</button>
+        <button type="button" style=${ITEM} onClick=${function() { fileRef.current.click(); }}>${_cc_t('check.openTemplate','Open template file…')}</button>
+        <input ref=${fileRef} type="file" accept=".json" onChange=${read} style=${{display:'none'}} />
+        ${list.length > 0 && html`<button type="button" style=${ITEM} onClick=${write}>${_cc_t('check.saveTemplate','Save everything as a template file')}</button>
+          <button type="button" style=${ITEM} onClick=${keep}>${_cc_t('check.keep','Use as the start of every new project')}</button>`}
+      </div>`}
+    </div>`;
+  }
+  function CkNameRow(props) {
+    return html`<div style=${{display:'flex',gap:'var(--space-2)',alignItems:'center',padding:'var(--space-2) var(--space-3)'}}>
+      <input aria-label=${_cc_t('check.ruleName','Name')} value=${props.value} onInput=${function(e) { props.onChange(e.target.value); }} style=${Object.assign({}, S_CK_IN, {flex:1})} />
+      <button type="button" style=${S_BTN_DANGER_GHOST_SM} onClick=${props.onDelete}>${_cc_t('common.delete','Delete')}</button></div>`;
+  }
+
+  function _ccCkRun(s, d, setId, onProgress, isStopped) {
+    var set = _ccCkList(s, 'sets').find(function(x) { return x.id === setId; }); onProgress = onProgress || function() {};
+    // properties arrive after the shapes on big files: checking earlier would
+    // call every property empty
+    function wait() { return window._ccModelLoading || window._ccPropsPending > 0 ? new Promise(function(r) { onProgress(0, 1, _cc_t('check.waiting','Reading the properties…')); setTimeout(r, 250); }).then(wait) : null; }
+    return Promise.resolve(wait()).then(function() {
+      var now = window._ccLatestState || s, ms = _ccCkModels(now);
+      return window._ccChecks.run(ms, set, _ccCkEnv(now), {onProgress:onProgress, cancelled:isStopped}).then(function(out) {
+        if (out.cancelled) return null;
+        var all = (now.checks && now.checks.last) || {}, last = all[setId] || null, cmp;
+        out.models = ms.map(function(m) { return m.name; }); cmp = window._ccChecks.compare(last, out); out.fresh = cmp.fresh; out.seen = cmp.seen; out.solved = cmp.solved.length; out.first = !last; out.before = last && last.at;
+        var keep = Object.assign({}, all); keep[setId] = {at:out.at, models:ms.length, seen:cmp.seen, place:cmp.place, ran:Object.keys(out.rules)};
+        d({t:A.CHECK_RUN, v:out}); d({t:A.SET_CHECKS, v:{last:keep}});
+        return out;
+      });
+    });
+  }
+
+  function CkChecks(props) {
+    var s = props.s, d = props.d, sets = _ccCkList(s, 'sets'), act = (s.checks && s.checks.active) || (sets[0] && sets[0].id), set = sets.find(function(x) { return x.id === act; }) || sets[0];
+    var bs = useState(null), busy = bs[0], setBusy = bs[1], ed = useState(null), editing = ed[0], setEditing = ed[1], es = useState(false), editSet = es[0], setEditSet = es[1];
+    var os = useState({}), open = os[0], setOpen = os[1], fs = useState('open'), show = fs[0], setShow = fs[1], gs = useState('typeName'), group = gs[0], setGroup = gs[1], cs = useState(null), cur = cs[0], setCur = cs[1], ns = useState(null), noting = ns[0], setNoting = ns[1];
+    var stop = useRef(false);
+    useEffect(function() { return function() { stop.current = true; }; }, []);
+    var run = s.checkRun && set && s.checkRun.set === set.id ? s.checkRun : null, view = run ? _ccCkView(s) : null, dec = (s.checks || {}).decisions || {};
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- elements by id, from s.models
+    var elBy = useMemo(function() { var m = new Map(); _ccCkModels(s).forEach(function(x) { x.elements.forEach(function(e) { m.set(x.id + ':' + e.expressId, e); }); }); return m; }, [s.models]);
+    function saveSet(u) { d({t:A.SET_CHECKS, v:{sets:sets.map(function(x) { return x.id === set.id ? Object.assign({}, x, u) : x; })}}); }
+    function go() { stop.current = false; setBusy({n:0, of:1, name:''}); setCur(null); _ccCkRun(s, d, set.id, function(n, of, name) { setBusy({n:n, of:of, name:name}); }, function() { return stop.current; }).catch(function(e) { console.error('[Model check]', e); window._ccToast(_cc_t('check.failed','The check stopped: {why}',{why:e.message || e})); }).then(function() { setBusy(null); }); }
+    function seen(r) { var st = view.status.get(r); return show === 'all' || (show === 'new' ? !!run.fresh[r.k] : show === 'open' ? st === 'open' || st === 'changed' : st === show); }
+    function groupOf(r) {
+      var e = elBy.get(r.refs[0] ? r.refs[0].modelId + ':' + r.refs[0].expressId : ''), p = (e && e.props) || {};
+      return (group === 'typeName' ? (p.typeObject && p.typeObject.name) || p.objectType || _ccCkType(r.type) : group === 'storey' ? r.storey : group === 'model' ? r.model : group === 'sev' ? _ccPrSevWord(r.sev) : _ccCkType(r.type)) || _cc_t('check.empty','empty');
+    }
+    // every visible result in the order shown, for the keyboard
+    var order = [];
+    var tree = !view ? [] : set.rules.map(function(rule) {
+      var hits = run.results.filter(function(r) { return r.r === rule.id && seen(r); }), g = {}, names = [];
+      if (open[rule.id]) hits.forEach(function(r) { var k = groupOf(r); if (!g[k]) { g[k] = []; names.push(k); } g[k].push(r); });
+      names.sort(function(a, b) { return g[b].length - g[a].length || (a < b ? -1 : 1); });
+      var groups = names.map(function(k) { return {name:k, id:rule.id + '|' + k, list:g[k]}; });
+      groups.forEach(function(x) { if (groups.length === 1 || open[x.id]) x.list.slice(0, 200).forEach(function(r) { order.push(r); }); });
+      return {rule:rule, hits:hits, groups:groups};
+    });
+    function pick(r) { setCur(r.k); setNoting(null); _ccCkShow(s, r.refs, {pt:r.pt, pair:!!r.other}); }
+    function decide(list, what) { _ccCkDecide(s, list, what); if (list.length === 1 && cur === list[0].k && show !== 'all') { var i = order.indexOf(list[0]), n = order[i + 1] || order[i - 1]; if (n) pick(n); } }
+    function onKey(e) {
+      if (!view || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+      var i = order.findIndex(function(r) { return r.k === cur; }), k = e.key.toLowerCase(), r = order[i];
+      if (k === 'arrowdown' || k === 'arrowup') { var n = order[k === 'arrowdown' ? i + 1 : Math.max(0, i - 1)]; if (n) { pick(n); var el = e.currentTarget.querySelector('[data-cc-ck-result="' + CSS.escape(n.k) + '"]'); if (el) { el.focus(); el.scrollIntoView({block:'nearest'}); } } }
+      else if (r && k === 'a') decide([r], 'ok'); else if (r && k === 'f') decide([r], 'fix'); else if (r && k === 'o') decide([r], null);
+      else return;
+      e.preventDefault(); e.stopPropagation();
+    }
+    function toggle(id) { setOpen(function(p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }
+    var actions = function(list, rule, title, one) {
+      return html`<button type="button" data-cc-ck-ok="1" title=${_cc_t('check.acceptTip','This is fine (A)')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); decide(list, 'ok'); }}>${_cc_t('check.accept','Accept')}</button>
+        <button type="button" data-cc-ck-fix="1" title=${_cc_t('check.fixTip','This must be solved (F)')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); decide(list, 'fix'); }}>${_cc_t('check.st.fix','To fix')}</button>
+        <button type="button" data-cc-ck-issue="1" title=${_cc_t('check.issueTip','Mark as to fix and make an issue of it, for BCF and comments')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); _ccCkIssue(s, list, rule, title); decide(list, 'fix'); window._ccToast(_cc_t('check.issueMade','Added to Issues')); }}>${_cc_t('check.issue','Issue')}</button>
+        ${one && html`<button type="button" title=${_cc_t('check.noteTip','Write why')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); setNoting(list[0].k); }}>${_cc_t('check.note','Note')}</button>`}`;
+    };
+    var row = function(r, rule) {
+      var st = view.status.get(r), on = cur === r.k, dd = dec[r.k];
+      return html`<div key=${r.k} data-cc-ck-result=${r.k} tabIndex="0" role="button" aria-pressed=${on ? 'true' : 'false'} onClick=${function() { pick(r); }} onKeyDown=${function(e) { if (e.key === 'Enter' && e.target === e.currentTarget) pick(r); }}
+        style=${{padding:'var(--space-2) var(--space-3) var(--space-2) var(--space-6)',borderBottom:'1px solid var(--border-subtle)',cursor:'pointer',borderLeft:'2px solid ' + (on ? 'var(--accent)' : 'transparent'),background:on ? 'var(--bg-secondary)' : 'none'}}>
+        <div style=${{display:'flex',gap:'var(--space-2)',alignItems:'baseline'}}><span data-cc-data="1" style=${{flex:1,minWidth:0,fontSize:'var(--text-xs)',color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:on ? 'normal' : 'nowrap'}}>${r.name}</span>
+          <span style=${{fontSize:'var(--text-2xs)',color:r.sev === 'critical' ? 'var(--color-danger-fg)' : 'var(--text-muted)',flexShrink:0}}>${st === 'ok' ? _cc_t('check.st.ok','Accepted') : st === 'fix' ? _cc_t('check.st.fix','To fix') : run.fresh[r.k] ? _cc_t('check.new','New') : _ccPrSevWord(r.sev)}</span></div>
+        <div style=${{fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}>${_ccCkText(s, r, rule)}${r.storey && group !== 'storey' ? html`<span style=${{color:'var(--text-muted)'}}> · ${r.storey}</span>` : ''}</div>
+        ${dd && (dd.note || st === 'changed') && html`<div style=${S_CK_HINT}>${st === 'changed' ? _cc_t('check.changedNote','Changed since it was decided ({v}).',{v:(dd.d === 'ok' ? _cc_t('check.st.ok','Accepted') : _cc_t('check.st.fix','To fix')) + (dd.val != null ? ', ' + _ccCkFmt(s, dd.val, r.kind, r.unit) : '')}) + ' ' : ''}${dd.note}${dd.note && dd.by ? ' (' + dd.by + ')' : ''}</div>`}
+        ${on && noting !== r.k && html`<div style=${{display:'flex',gap:'var(--space-1)',marginTop:'var(--space-1)',flexWrap:'wrap',marginLeft:'calc(-1 * var(--space-2))'}}>${actions([r], rule, '', true)}</div>`}
+        ${noting === r.k && html`<form style=${{display:'flex',gap:'var(--space-1)',marginTop:'var(--space-1)'}} onClick=${function(e) { e.stopPropagation(); }} onSubmit=${function(e) { e.preventDefault(); _ccCkDecide(s, [r], (dd && dd.d) || 'ok', e.target.elements[0].value.trim()); setNoting(null); }}>
+          <input autoFocus aria-label=${_cc_t('check.note','Note')} placeholder=${_cc_t('check.noteWhy','Why?')} defaultValue=${(dd && dd.note) || ''} style=${Object.assign({}, S_CK_IN, {flex:1})} /><button type="submit" style=${S_BTN_PRIMARY_SM}>${dd && dd.d === 'fix' ? _cc_t('common.save','Save') : _cc_t('check.accept','Accept')}</button></form>`}
+      </div>`;
+    };
+    var FILTERS = view ? [['open',_cc_t('check.st.open','Open'), view.n.open]].concat(run.first ? [] : [['new',_cc_t('check.new','New'), view.n.fresh]], [['fix',_cc_t('check.st.fix','To fix'), view.n.fix],['ok',_cc_t('check.st.ok','Accepted'), view.n.ok],['all',_cc_t('check.all','All'), run.results.length]]) : [];
+    var last = set && s.checks && s.checks.last && s.checks.last[set.id];
+    return html`<div onKeyDown=${onKey} style=${{display:'flex',flexDirection:'column',minHeight:0,flex:1}}>
+      <div style=${{display:'flex',gap:'var(--space-2)',padding:'var(--space-2) var(--space-3)',alignItems:'flex-start',flexShrink:0}}>
+        <${CkPicker} s=${s} d=${d} kind="sets" value=${set && set.id} label=${_cc_t('check.set','Rule set')} addLabel=${_cc_t('check.addSet','Add a rule set')} newName=${_cc_t('check.newSet','New rule set')} empty=${{rules:[]}} onPick=${function(id) { d({t:A.SET_CHECKS, v:{active:id}}); setEditing(null); setOpen({}); }} />
+        ${set && html`<button type="button" aria-pressed=${editSet ? 'true' : 'false'} data-cc-ck-edit="1" style=${editSet ? Object.assign({}, S_BTN_SECONDARY_SM, {border:'1px solid var(--accent)',color:'var(--text-primary)'}) : S_BTN_SECONDARY_SM} onClick=${function() { setEditSet(!editSet); setEditing(null); }}>${editSet ? _cc_t('check.done','Done') : _cc_t('common.edit','Edit')}</button>
+          <button type="button" data-cc-ck-run="1" style=${S_BTN_PRIMARY_SM} onClick=${busy ? function() { stop.current = true; } : go}>${busy ? _cc_t('check.stop','Stop') : _cc_t('check.run','Check')}</button>`}</div>
+      ${busy && html`<div role="status" style=${Object.assign({padding:'0 var(--space-3) var(--space-2)'}, S_CK_HINT)}>${busy.name}<div style=${{height:2,background:'var(--border-subtle)',marginTop:'var(--space-1)'}}><div style=${{height:2,width:Math.round(busy.n / busy.of * 100) + '%',background:'var(--accent)',transition:'width .15s'}}></div></div></div>`}
+      ${!set && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.intro','A rule set is a list of rules you run again on every new version of the model. What you accept stays accepted, so next time you only look at what is new.')}</div>`}
+      ${set && editSet && html`<${CkNameRow} value=${set.name} onChange=${function(v) { saveSet({name:v}); }} onDelete=${function() { d({t:A.SET_CHECKS, v:{sets:sets.filter(function(x) { return x.id !== set.id; }), active:null}}); setEditSet(false); }} />`}
+      ${view && !editSet && html`<div style=${{padding:'0 var(--space-3) var(--space-2)',flexShrink:0}}>
+        <div data-cc-ck-summary="1" style=${{fontSize:'var(--text-xs)',color:'var(--text-secondary)',marginBottom:'var(--space-2)'}}>${run.first ? _cc_t('check.sum.first','{n} results in {m} rules.',{n:run.results.length, m:Object.keys(run.rules).length}) : _cc_t('check.sum.again','{n} new and {m} solved since {date}.',{n:view.n.fresh, m:run.solved, date:new Date(run.before).toLocaleDateString()})}</div>
+        <div style=${{display:'flex',gap:'var(--space-1)',flexWrap:'wrap',alignItems:'center'}}>${FILTERS.map(function(f) { return html`<button key=${f[0]} type="button" data-cc-ck-show=${f[0]} aria-pressed=${show === f[0] ? 'true' : 'false'} onClick=${function() { setShow(f[0]); }}
+          style=${Object.assign({}, S_BTN_SM, {background:show === f[0] ? 'var(--accent-bg-deep)' : 'var(--bg-tertiary)',color:show === f[0] ? 'var(--text-primary)' : 'var(--text-secondary)'})}>${f[1]} <span style=${{fontFamily:'var(--font-mono)'}}>${f[2]}</span></button>`; })}</div></div>`}
+      ${set && !view && !busy && !editSet && html`<div style=${Object.assign({padding:'0 var(--space-3) var(--space-2)'}, S_CK_HINT)}>${last ? _cc_t('check.lastRun','Last checked on {date}.',{date:new Date(last.at).toLocaleString()}) : _cc_t('check.notRun','Not checked yet.')}</div>`}
+      <div class="cc-side-scroll" style=${{flex:1,minHeight:0,overflowY:'auto'}}>
+        ${set && set.rules.map(function(rule, i) {
+          var t = tree[i], rec = run && run.rules[rule.id], bad = window._ccChecks.problem(rule);
+          if (editing && editing.id === rule.id) return html`<${CkRuleEditor} key=${rule.id} s=${s} keys=${props.keys} set=${set} rule=${rule} onCancel=${function() { setEditing(null); }} onSave=${function(r) { saveSet({rules:set.rules.map(function(x) { return x.id === r.id ? r : x; })}); setEditing(null); }} onDelete=${function() { saveSet({rules:set.rules.filter(function(x) { return x.id !== rule.id; })}); setEditing(null); }} />`;
+          return html`<div key=${rule.id} data-cc-ck-rule=${rule.id} style=${{borderBottom:'1px solid var(--border-subtle)'}}>
+            <div style=${{display:'flex',alignItems:'center',gap:'var(--space-2)',padding:'var(--space-1) var(--space-3)',minHeight:32}}>
+              ${editSet && html`<input type="checkbox" aria-label=${_cc_t('check.ruleOn','Rule is on')} checked=${!rule.off} onChange=${function(e) { var on = e.target.checked; saveSet({rules:set.rules.map(function(x) { return x.id === rule.id ? Object.assign({}, x, {off:!on}) : x; })}); }} />`}
+              <button type="button" aria-expanded=${t && open[rule.id] ? 'true' : 'false'} onClick=${function() { if (editSet) setEditing(rule); else if (t && t.hits.length) toggle(rule.id); }} style=${Object.assign({}, S_BTN_SM, {flex:1,minWidth:0,textAlign:'left',background:'none',padding:'var(--space-1) 0',color:rule.off ? 'var(--text-muted)' : 'var(--text-primary)',cursor:editSet || (t && t.hits.length) ? 'pointer' : 'default'})}>
+                ${rule.name}${(bad || (rec && (rec.error || rec.problem || !rec.checked))) && html`<span style=${Object.assign({display:'block'}, S_CK_HINT)}>${rec && rec.error ? rec.error : bad || (rec && rec.problem) ? _ccCkProblem(bad || rec.problem) : _cc_t('check.noneToCheck','Nothing to check in these models')}</span>`}</button>
+              ${editSet ? html`<button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { setEditing(rule); }}>${_cc_t('common.edit','Edit')}</button>`
+                : rule.off ? html`<span style=${S_CK_HINT}>${_cc_t('check.off','Off')}</span>`
+                : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || '✓'}</span>`}
+              ${!editSet && t && t.hits.length > 0 && html`<span aria-hidden="true" style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)'}}>${open[rule.id] ? '▲' : '▼'}</span>`}
+            </div>
+            ${!editSet && t && open[rule.id] && html`<div>${t.groups.map(function(g) {
+              var single = t.groups.length === 1, isOpen = single || open[g.id];
+              return html`<div key=${g.id}><div style=${{display:'flex',alignItems:'center',background:'var(--bg-tertiary)',padding:'0 var(--space-2) 0 var(--space-4)',flexWrap:'wrap'}}>
+                <button type="button" aria-expanded=${isOpen ? 'true' : 'false'} onClick=${function() { if (!single) toggle(g.id); }} style=${Object.assign({}, S_BTN_SM, {flex:'1 1 auto',maxWidth:'100%',textAlign:'left',background:'none',color:'var(--text-secondary)',overflowWrap:'anywhere'})}>${g.name}<span style=${{fontFamily:'var(--font-mono)',color:'var(--text-muted)',marginLeft:'var(--space-2)'}}>${g.list.length}</span></button>
+                <div style=${{display:'flex',marginLeft:'auto',whiteSpace:'nowrap'}}><button type="button" style=${S_BTN_GHOST_SM} title=${_cc_t('check.showIn3d','Show in 3D')} onClick=${function() { var l = []; g.list.forEach(function(r) { l = l.concat(r.refs); }); _ccCkShow(s, l, {pt:g.list[0].pt}); }}>3D</button>${actions(g.list, rule, g.name)}</div></div>
+                ${isOpen && g.list.slice(0, 200).map(function(r) { return row(r, rule); })}
+                ${isOpen && g.list.length > 200 && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-6)'}, S_CK_HINT)}>${_cc_t('check.moreRows','{n} more. The Excel report has them all.',{n:g.list.length - 200})}</div>`}</div>`;
+            })}</div>`}
+          </div>`;
+        })}
+        ${editing && !editing.id && html`<${CkRuleEditor} s=${s} keys=${props.keys} set=${set} rule=${{}} onCancel=${function() { setEditing(null); }} onSave=${function(r) { saveSet({rules:set.rules.concat([r])}); setEditing(null); }} />`}
+        ${set && editSet && !editing && html`<div style=${{padding:'var(--space-3)'}}><button type="button" data-cc-ck-add-rule="1" style=${S_BTN_SECONDARY_SM} onClick=${function() { setEditing({}); }}>+ ${_cc_t('check.addRule','Add rule')}</button></div>`}
+      </div>
+      ${view && !editSet && html`<div style=${{display:'flex',gap:'var(--space-2)',padding:'var(--space-2) var(--space-3)',borderTop:'1px solid var(--border-subtle)',alignItems:'center',flexShrink:0}}>
+        <label style=${{display:'flex',alignItems:'center',gap:'var(--space-1)',fontSize:'var(--text-xs)',color:'var(--text-muted)',flex:1,minWidth:0}}>${_cc_t('check.groupBy','Group by')}<select value=${group} onChange=${function(e) { setGroup(e.target.value); }} style=${Object.assign({}, S_CK_IN, {width:'auto'})}>
+          ${[['typeName',_cc_t('check.key.typeName','Type')],['type',_cc_t('check.key.type','IFC type')],['storey',_cc_t('check.key.storey','Storey')],['model',_cc_t('check.key.model','Model')],['sev',_cc_t('check.severity','Severity')]].map(function(o) { return html`<option key=${o[0]} value=${o[0]}>${o[1]}</option>`; })}</select></label>
+        <button type="button" data-cc-ck-report="1" style=${S_BTN_SECONDARY_SM} onClick=${function() { _ccCkReport(s); }}>${_cc_t('check.report','Excel report')}</button></div>`}
+    </div>`;
+  }
+
+  // Classes: the table that sorts elements, and what it gives now.
+  function CkClasses(props) {
+    var s = props.s, d = props.d, list = _ccCkList(s, 'classes'), ps = useState(null), pick = ps[0], setPick = ps[1], es = useState(false), edit = es[0], setEdit = es[1];
+    var def = list.find(function(x) { return x.id === pick; }) || list[0], ctx = _ccCkCtx(s), key = def && '@class:' + def.id;
+    var groups = useMemo(function() {
+      if (!def || !ctx) return [];
+      var g = new Map();
+      ctx.items.forEach(function(it) { var v = window._ccChecks.classOf(ctx, it, def.id), l = g.get(v); if (l) l.push({modelId:it.m.id, expressId:it.el.expressId}); else g.set(v, [{modelId:it.m.id, expressId:it.el.expressId}]); });
+      return Array.from(g.entries()).sort(function(a, b) { return (a[0] == null ? -1 : a[0] === '' ? 1 : 0) - (b[0] == null ? -1 : b[0] === '' ? 1 : 0) || String(a[0]).localeCompare(String(b[0]), undefined, {numeric:true}); });
+    }, [ctx, def]);
+    function save(u) { d({t:A.SET_CHECKS, v:{classes:list.map(function(x) { return x.id === def.id ? Object.assign({}, x, u) : x; })}}); }
+    var colored = key && s.colorByClass === 'byProperty' && s.colorByProp === key, rows = (def && def.rows) || [], from = (def && def.from) || [];
+    function setRow(i, u) { save({rows:rows.map(function(r, j) { return j === i ? Object.assign({}, r, u) : r; })}); }
+    return html`<div style=${{display:'flex',flexDirection:'column',minHeight:0,flex:1}}>
+      <div style=${{display:'flex',gap:'var(--space-2)',padding:'var(--space-2) var(--space-3)',alignItems:'flex-start'}}>
+        <${CkPicker} s=${s} d=${d} kind="classes" value=${def && def.id} label=${_cc_t('check.classes','Classes')} addLabel=${_cc_t('check.addClasses','Add classes')} newName=${_cc_t('check.newClasses','New classes')} empty=${{rows:[]}} onPick=${setPick} />
+        ${def && html`<button type="button" style=${S_BTN_SECONDARY_SM} onClick=${function() { setEdit(!edit); }}>${edit ? _cc_t('check.done','Done') : _cc_t('common.edit','Edit')}</button>
+          <button type="button" data-cc-ck-color="1" aria-pressed=${colored ? 'true' : 'false'} style=${colored ? S_BTN_PRIMARY_SM : S_BTN_SECONDARY_SM} onClick=${function() { _ccCkColor(d, key); }}>${_cc_t('nav.color','Color')}</button>`}</div>
+      <div class="cc-side-scroll" style=${{flex:1,minHeight:0,overflowY:'auto'}}>
+        ${!def && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.classIntro','Classes put elements in the groups your office works with, such as building parts or a classification. Use them in rules, takeoffs and colours. Whatever fits no class is shown first, so you see what the model lacks.')}</div>`}
+        ${def && edit && html`<${CkNameRow} value=${def.name} onChange=${function(v) { save({name:v}); }} onDelete=${function() { d({t:A.SET_CHECKS, v:{classes:list.filter(function(x) { return x.id !== def.id; })}}); setEdit(false); }} />
+          <div style=${{padding:'0 var(--space-3) var(--space-3)',display:'flex',flexDirection:'column',gap:'var(--space-2)'}}>
+            <div style=${S_CK_HINT}>${_cc_t('check.rowsHint','Lines are tried from top to bottom. The first that fits gives the class. Leave the class empty to skip an element.')}</div>
+            ${rows.map(function(r, i) { return html`<div key=${i} style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)',borderBottom:'1px solid var(--border-subtle)',paddingBottom:'var(--space-2)'}}>
+              <div style=${{display:'flex',gap:'var(--space-1)'}}><input list="cc-ck-types" aria-label=${_cc_t('check.key.type','IFC type')} placeholder=${_cc_t('check.anyType','Any IFC type')} value=${r.type || ''} onInput=${function(e) { setRow(i, {type:e.target.value}); }} style=${S_CK_IN} />
+                <span style=${{alignSelf:'center',color:'var(--text-muted)'}}>→</span><input aria-label=${_cc_t('check.className','Class')} placeholder=${_cc_t('check.className','Class')} value=${r.cls || ''} onInput=${function(e) { setRow(i, {cls:e.target.value}); }} style=${S_CK_IN} />
+                <button type="button" title=${_cc_t('check.up','Move up')} aria-label=${_cc_t('check.up','Move up')} disabled=${!i} style=${S_BTN_GHOST_SM} onClick=${function() { var n = rows.slice(); n.splice(i - 1, 0, n.splice(i, 1)[0]); save({rows:n}); }}>↑</button>
+                <button type="button" title=${_cc_t('check.removeLine','Remove line')} aria-label=${_cc_t('check.removeLine','Remove line')} style=${S_BTN_GHOST_SM} onClick=${function() { save({rows:rows.filter(function(_, j) { return j !== i; })}); }}>×</button></div>
+              <div style=${{display:'flex',gap:'var(--space-1)'}}><div style=${{flex:'2 1 0',minWidth:0}}><${CkKey} s=${s} keys=${props.keys} label=${_cc_t('check.andProperty','and property (optional)')} value=${r.key || ''} onChange=${function(v) { setRow(i, {key:v, op:r.op || 'is'}); }} /></div>
+                ${r.key && html`<select aria-label=${_cc_t('check.condition','Condition')} value=${r.op || 'is'} onChange=${function(e) { setRow(i, {op:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {flex:'1 1 0'})}>${_CC_CK_OPS.map(function(o) { return html`<option key=${o} value=${o}>${_ccCkOp(o)}</option>`; })}</select>`}
+                ${r.key && r.op !== 'set' && r.op !== 'unset' && html`<input aria-label=${_cc_t('check.value','Value')} placeholder=${_cc_t('check.value','Value')} value=${r.val == null ? '' : r.val} onInput=${function(e) { setRow(i, {val:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {flex:'1 1 0'})} />`}</div></div>`; })}
+            <div><button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { save({rows:rows.concat([{type:'', cls:''}])}); }}>+ ${_cc_t('check.addLine','Add line')}</button></div>
+            <div style=${S_CK_LABEL}><span>${_cc_t('check.from','Otherwise take the class from the first of these that is filled')}</span>
+              ${from.concat(['']).map(function(k, i) { return html`<${CkKey} key=${i} s=${s} keys=${props.keys} value=${k} onChange=${function(v) { var n = from.slice(); if (v) n[i] = v; else n.splice(i, 1); save({from:n}); }} />`; })}</div>
+            <label style=${S_CK_LABEL}><span>${_cc_t('check.cut','Shape of the code (9 = digit, A = letter), empty = the whole text')}</span><input value=${def.cut || ''} placeholder="99.99" onInput=${function(e) { save({cut:e.target.value.trim()}); }} style=${S_CK_IN} /></label>
+          </div>`}
+        ${def && groups.map(function(g) { return html`<button key=${String(g[0])} type="button" data-cc-ck-class=${g[0] == null ? '(none)' : g[0]} title=${_cc_t('check.showIn3d','Show in 3D')} onClick=${function() { _ccCkShow(s, g[1], {}); }}
+          style=${Object.assign({}, S_BTN_SM, {display:'flex',width:'100%',textAlign:'left',background:'none',borderRadius:0,borderBottom:'1px solid var(--border-subtle)',padding:'var(--space-2) var(--space-3)',gap:'var(--space-2)',color:g[0] === '' ? 'var(--text-muted)' : 'var(--text-primary)',fontWeight:g[0] == null ? 'var(--weight-semibold)' : 'var(--weight-regular)'})}>
+          <span style=${{flex:1,minWidth:0}}>${g[0] == null ? _cc_t('check.unclassified','Not classified') : g[0] === '' ? _cc_t('check.skipped','Skipped on purpose') : g[0]}</span><span style=${{fontFamily:'var(--font-mono)',color:'var(--text-muted)'}}>${g[1].length}</span></button>`; })}
+      </div></div>`;
+  }
+
+  // Takeoff: which elements and which columns; the table itself is CkTakeoffTable.
+  function _ccCkHow(h) {
+    switch (h) {
+      case 'sum': return _cc_t('check.how.sum','Total'); case 'avg': return _cc_t('check.how.avg','Average'); case 'min': return _cc_t('check.how.min','Smallest'); case 'max': return _cc_t('check.how.max','Largest');
+      case 'list': return _cc_t('check.how.list','List values'); case 'count': return _cc_t('check.how.count','Count');
+    }
+    return _cc_t('check.how.group','Group');
+  }
+  function _ccCkTakeoffDef(s) { var l = _ccCkList(s, 'takeoffs'); return l.find(function(x) { return x.id === (s.checkView || {}).takeoff; }) || l[0] || null; }
+  function CkTakeoffs(props) {
+    var s = props.s, d = props.d, list = _ccCkList(s, 'takeoffs'), def = _ccCkTakeoffDef(s);
+    function save(u) { d({t:A.SET_CHECKS, v:{takeoffs:list.map(function(x) { return x.id === def.id ? Object.assign({}, x, u) : x; })}}); }
+    function col(i, u) { save({cols:def.cols.map(function(c, j) { return j === i ? Object.assign({}, c, u) : c; })}); }
+    return html`<div class="cc-side-scroll" style=${{flex:1,minHeight:0,overflowY:'auto'}}>
+      <div style=${{display:'flex',padding:'var(--space-2) var(--space-3)'}}><${CkPicker} s=${s} d=${d} kind="takeoffs" value=${def && def.id} label=${_cc_t('check.seg.takeoff','Takeoff')} addLabel=${_cc_t('check.addTakeoff','Add a takeoff')} newName=${_cc_t('check.newTakeoff','New takeoff')} empty=${{on:[], cols:[{key:'@type', how:'group'}, {key:'#count', how:'count'}]}} onPick=${function(id) { d({t:A.CHECK_VIEW, v:{takeoff:id}}); }} /></div>
+      ${!def ? html`<div style=${Object.assign({padding:'var(--space-2) var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.takeoffIntro','Choose elements and columns, and get the quantities per type, storey, room or class in a table and in Excel. Click a line to see those elements in 3D.')}</div>`
+        : html`<${CkNameRow} value=${def.name} onChange=${function(v) { save({name:v}); }} onDelete=${function() { d({t:A.SET_CHECKS, v:{takeoffs:list.filter(function(x) { return x.id !== def.id; })}}); }} />
+        <div style=${{padding:'var(--space-1) var(--space-3) var(--space-4)',display:'flex',flexDirection:'column',gap:'var(--space-3)'}}>
+          <${CkFilter} id="takeoff" s=${s} keys=${props.keys} label=${_cc_t('check.which','Which elements')} value=${def.on} onChange=${function(v) { save({on:v}); }} />
+          <div style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)'}}><span style=${{fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}>${_cc_t('check.columns','Columns')}</span>
+            ${def.cols.map(function(c, i) { return html`<div key=${i} style=${{display:'flex',gap:'var(--space-1)',alignItems:'center'}}>
+              <div style=${{flex:'3 1 0',minWidth:0}}>${c.how === 'count' ? html`<input disabled value=${_cc_t('check.key.count','Number')} style=${S_CK_IN} />` : html`<${CkKey} s=${s} keys=${props.keys} value=${c.key} onChange=${function(v) { col(i, {key:v, how:v.charAt(0) === '#' ? 'sum' : c.how === 'sum' && v.charAt(0) === '@' ? 'group' : c.how}); }} />`}</div>
+              <select aria-label=${_cc_t('check.howLabel','What to do with the values')} value=${c.how || 'group'} onChange=${function(e) { col(i, e.target.value === 'count' ? {how:'count', key:'#count'} : {how:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {flex:'2 1 0'})}>${['group','sum','avg','min','max','list','count'].map(function(h) { return html`<option key=${h} value=${h}>${_ccCkHow(h)}</option>`; })}</select>
+              <button type="button" aria-label=${_cc_t('check.left','Move left')} title=${_cc_t('check.left','Move left')} disabled=${!i} style=${S_BTN_GHOST_SM} onClick=${function() { var n = def.cols.slice(); n.splice(i - 1, 0, n.splice(i, 1)[0]); save({cols:n}); }}>↑</button>
+              <button type="button" aria-label=${_cc_t('check.removeColumn','Remove column')} title=${_cc_t('check.removeColumn','Remove column')} style=${S_BTN_GHOST_SM} onClick=${function() { save({cols:def.cols.filter(function(_, j) { return j !== i; })}); }}>×</button></div>`; })}
+            <div><button type="button" data-cc-ck-add-col="1" style=${S_BTN_GHOST_SM} onClick=${function() { save({cols:def.cols.concat([{key:'@name', how:'group'}])}); }}>+ ${_cc_t('check.addColumn','Add column')}</button></div></div>
+          <label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!def.each} onChange=${function(e) { save({each:e.target.checked}); }} />${_cc_t('check.each','One line per element')}</label>
+        </div>`}
+    </div>`;
+  }
+  function _ccCkColName(s, c) {
+    var u = c.how === 'count' || !c.kind ? '' : c.kind === 'l' ? ' (m)' : c.kind === 'a' ? ' (m²)' : c.kind === 'v' ? ' (m³)' : '';
+    return (c.how === 'count' ? _cc_t('check.key.count','Number') : _ccCkKeyName(s, c.key)) + (/^(avg|min|max)$/.test(c.how) ? ', ' + _ccCkHow(c.how).toLowerCase() : '') + u;
+  }
+  function CkTakeoffTable(props) {
+    var s = props.s, d = props.d, def = _ccCkTakeoffDef(s), ctxSig = _ccCkCtx(s), ss = useState(null), sel = ss[0], setSel = ss[1], hs = useState(260), h = hs[0], setH = hs[1], tplRef = useRef(null), secRef = useRef(null);
+    useCcFreeArea(secRef);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ctx and the takeoff are what the table comes from
+    var t = useMemo(function() { return def && ctxSig ? window._ccChecks.takeoff(_ccCkModels(s), def, _ccCkEnv(s)) : null; }, [def, ctxSig]);
+    if (!t) return null;
+    var names = t.cols.map(function(c) { return _ccCkColName(s, c); }), cell = function(v) { return v == null ? '' : typeof v === 'number' ? (Math.round(v * 1e3) / 1e3).toLocaleString() : v; };
+    var firstGroup = t.cols.find(function(c) { return !c.numeric; }), colored = firstGroup && s.colorByClass === 'byProperty' && s.colorByProp === firstGroup.key;
+    function toExcel() {
+      var B = function(x) { return {v:x, b:true}; }, n = t.rows.length, C = window._ccChecks.colName, rows = [names.map(B)].concat(t.rows.map(function(r) { return r.vals; }));
+      rows.push(t.cols.map(function(c, j) { return c.numeric ? {v:t.totals[j], b:true, f:c.how === 'sum' || c.how === 'count' ? 'SUBTOTAL(109,' + C(j) + '2:' + C(j) + (n + 1) + ')' : undefined} : j === 0 ? B(_cc_t('check.total','Total')) : null; }));
+      var each = window._ccChecks.takeoff(_ccCkModels(s), Object.assign({}, def, {each:true, cols:def.cols.filter(function(c) { return c.how !== 'count'; }).concat([{key:'@guid', how:'group'}])}), _ccCkEnv(s));
+      var info = [[B(def.name)], [_cc_t('check.rep.models','Models'), _ccCkModels(s).map(function(m) { return m.name; }).join(', ')], [_cc_t('check.rep.made','Made on'), new Date().toLocaleString()], [_cc_t('check.elementsWord','Elements'), t.count], [_cc_t('check.measuredWord','Measured from the shape'), t.measured]];
+      window._ccChecks.xlsx(JSZip, [{name:def.name, head:1, last:n + 1, rows:rows}, {name:_cc_t('check.elementsWord','Elements'), head:1, rows:[each.cols.map(function(c) { return B(_ccCkColName(s, c)); })].concat(each.rows.map(function(r) { return r.vals; }))}, {name:_cc_t('check.rep.about','About'), rows:info, widths:[28, 60]}])
+        .then(function(b) { _dlBlob(b, _ccCkFile(def.name, '.xlsx')); });
+    }
+    function template(e) {
+      var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      var plain = t.cols.map(function(c) { return c.how === 'count' ? _cc_t('check.key.count','Number') : _ccCkKeyName(s, c.key); });
+      f.arrayBuffer().then(function(b) { return window._ccChecks.fillTemplate(JSZip, b, plain.concat(names), t.rows.map(function(r) { return r.vals.concat(r.vals); })); }).then(function(r) {
+        if (!r.filled) { window._ccToast(_cc_t('check.tplNone','No line with column names was found. Put for example <{name}> in a cell.',{name:plain[0]})); return; }
+        _dlBlob(r.blob, _ccCkFile(def.name, '.xlsx'));
+        if (r.unknown.length) window._ccToast(_cc_t('check.tplUnknown','Left empty, not in this takeoff: {names}',{names:r.unknown.join(', ')}));
+      }).catch(function() { window._ccToast(_cc_t('check.tplBad','This Excel file could not be read. Save it as .xlsx and try again.')); });
+    }
+    function drag(e) { e.preventDefault(); var y = e.clientY, h0 = h; function mv(ev) { setH(Math.max(120, Math.min(window.innerHeight * .75, h0 + y - ev.clientY))); } function up() { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); } window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); }
+    var TD = {padding:'var(--space-1) var(--space-3)',borderBottom:'1px solid var(--border-subtle)',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',maxWidth:240}, NUM = {textAlign:'right',fontFamily:'var(--font-mono)'};
+    return html`<section ref=${secRef} data-cc-ck-takeoff="1" aria-label=${def.name} style=${{height:h,flexShrink:0,paddingLeft:'var(--cc-ov-left,0px)',paddingRight:'var(--cc-ov-right,0px)',display:'flex',flexDirection:'column',background:'var(--bg-primary)',borderTop:'1px solid var(--border)',position:'relative'}}>
+      <div onPointerDown=${drag} style=${{position:'absolute',top:-3,left:0,right:0,height:6,cursor:'row-resize',zIndex:2}}></div>
+      <div style=${{display:'flex',alignItems:'center',gap:'var(--space-2)',padding:'var(--space-2) var(--space-3)',borderBottom:'1px solid var(--border-subtle)',flexWrap:'wrap'}}>
+        <span style=${S_SUBTITLE}>${def.name}</span><span style=${Object.assign({flex:1,minWidth:120}, S_CK_HINT)}>${_cc_t('check.rowsOf','{n} lines, {m} elements',{n:t.rows.length, m:t.count})}${t.measured ? '. ' + _cc_t('check.measured','{n} measured from the shape, because the file gives no quantity.',{n:t.measured}) : ''}</span>
+        ${firstGroup && html`<button type="button" aria-pressed=${colored ? 'true' : 'false'} style=${colored ? S_BTN_PRIMARY_SM : S_BTN_SECONDARY_SM} onClick=${function() { _ccCkColor(d, firstGroup.key); }}>${_cc_t('nav.color','Color')}</button>`}
+        <button type="button" style=${S_BTN_SECONDARY_SM} title=${_cc_t('check.tplTip','Fill your own Excel file: put the column names between < and > in the cells of one line')} onClick=${function() { tplRef.current.click(); }}>${_cc_t('check.tpl','Own Excel layout…')}</button><input ref=${tplRef} data-cc-ck-template="1" type="file" accept=".xlsx" onChange=${template} style=${{display:'none'}} />
+        <button type="button" data-cc-ck-excel="1" style=${S_BTN_PRIMARY_SM} onClick=${toExcel}>Excel</button></div>
+      <div style=${{flex:1,overflow:'auto'}}><table style=${{borderCollapse:'separate',borderSpacing:0,fontSize:'var(--text-xs)',color:'var(--text-primary)',minWidth:'100%'}}>
+        <thead><tr>${names.map(function(n, j) { return html`<th key=${j} scope="col" style=${Object.assign({}, TD, {position:'sticky',top:0,background:'var(--bg-secondary)',textAlign:t.cols[j].numeric ? 'right' : 'left',fontWeight:'var(--weight-semibold)',color:'var(--text-secondary)',zIndex:1})}>${n}</th>`; })}</tr></thead>
+        <tbody>${t.rows.slice(0, 1000).map(function(r, i) { return html`<tr key=${i} data-cc-ck-line=${i} tabIndex="0" aria-selected=${sel === i ? 'true' : 'false'} onClick=${function() { setSel(i); _ccCkShow(s, r.refs, {pt:true}); }} onKeyDown=${function(e) { if (e.key === 'Enter') { setSel(i); _ccCkShow(s, r.refs, {pt:true}); } }}
+          style=${{cursor:'pointer',background:sel === i ? 'var(--accent-bg)' : 'none'}}>${r.vals.map(function(v, j) { return html`<td key=${j} title=${typeof v === 'string' ? v : null} style=${t.cols[j].numeric || typeof v === 'number' ? Object.assign({}, TD, NUM) : TD}>${cell(v)}</td>`; })}</tr>`; })}</tbody>
+        <tfoot><tr>${t.totals.map(function(v, j) { return html`<td key=${j} style=${Object.assign({}, TD, t.cols[j].numeric ? NUM : {}, {position:'sticky',bottom:0,background:'var(--bg-secondary)',fontWeight:'var(--weight-semibold)'})}>${j === 0 && !t.cols[j].numeric ? _cc_t('check.total','Total') : cell(v)}</td>`; })}</tr></tfoot></table>
+        ${t.rows.length > 1000 && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-3)'}, S_CK_HINT)}>${_cc_t('check.moreRows2','{n} more lines. The Excel file has them all.',{n:t.rows.length - 1000})}</div>`}</div>
+    </section>`;
   }
 
   function DataQualityPanel(props) {
@@ -42225,6 +42878,10 @@ function startApp() {
     push({group:_cc_t('cmdk.group.project','Project'), label:_cc_t('run.runDetection','Run detection'),
       keywords:'detect run clashes coordination check find', r:'coordinate',
       onSelect:function(){ try{ if(window._ccRunDetectionInteractive) window._ccRunDetectionInteractive(); }catch(e){} }});
+    [['check',_cc_t('panel.check.title','Model check')],['classes',_cc_t('cmdk.classes','Classes')],['takeoff',_cc_t('cmdk.takeoff','Quantity takeoff')]].forEach(function(x) {
+      push({group:_cc_t('cmdk.group.project','Project'), label:x[1], keywords:'solibri rules rule set checking classification classes takeoff quantities excel ito ' + x[0], r:'review',
+        onSelect:function(){ d({t:A.CHECK_VIEW, v:{seg:x[0]}}); d({t:A.TAB, v:'check'}); }});
+    });
     push({group:_cc_t('cmdk.group.project','Project'), label:_cc_t('cmdk.shareProject','Share project'),
       keywords:'share collaboration team url link invite send',
       onSelect:function(){ d({t:A.SHARE,v:true}); }});
@@ -48681,7 +49338,7 @@ function startApp() {
       ranBefore: !!((s.runHistory || []).length),
       dismissedForSignature: !!sig && dismissedSig === sig
     });
-    if (!show) return null;
+    if (!show || s.tab === 'check') return null; // not over the panel in use
     function dismiss() {
       setDismissedSig(sig);
       try { sessionStorage.setItem('cc_detect_banner_dismissed_sig', sig); } catch(e){}
@@ -49533,6 +50190,7 @@ function startApp() {
       issues:_cc_t('panel.issues.title','Issues'),
       navigator:_cc_t('panel.navigator.title','Navigator'),
       dataquality:_cc_t('panel.dataquality.title','Data Quality'),
+      check:_cc_t('panel.check.title','Model check'),
       accessibility:_cc_t('panel.accessibility.title','Accessibility'),
       tools:_cc_t('panel.tools.title','Tools'),
       addons:_cc_t('panel.addons.title','Integrations'),
@@ -49541,7 +50199,7 @@ function startApp() {
     var onResizeDown = _makeResizeHandler(dragRef, setPanelW, 200, 600, false);
     var panelDataTour = tab==='clashes' ? 'clash-list' : (tab==='issues' ? 'issues-panel' : undefined);
     return html`<div class="cc-left-panel" data-tour=${panelDataTour} style=${{
-      width:panelW,display:'flex',flexDirection:'column',overflow:'hidden',
+      width:tab==='check'?Math.max(panelW,380):panelW,display:'flex',flexDirection:'column',overflow:'hidden',
       background:'var(--bg-primary)',borderRight:'1px solid var(--border-subtle)'
     }}>
       <div onMouseDown=${onResizeDown} style=${{position:'absolute',right:0,top:0,bottom:0,width:6,cursor:'col-resize',zIndex:10,
@@ -49567,6 +50225,7 @@ function startApp() {
       ${tab==='clashes'  && html`<${IssuePanel} key="clashes" s=${s} d=${d} hideTabBar=${true} />`}
       ${tab==='issues'   && html`<${IssuePanel} key="issues" s=${s} d=${d} hideTabBar=${true} />`}
       ${tab==='dataquality' && html`<${DataQualityPanel} s=${s} d=${d} />`}
+      ${tab==='check' && html`<${ModelCheckPanel} s=${s} d=${d} />`}
       ${tab==='accessibility' && html`<${AccessibilityPanel} s=${s} d=${d} />`}
       ${tab==='navigator' && html`<${IssuePanel} key="navigator" s=${s} d=${d} hideTabBar=${true} />`}
       ${tab==='standards' && html`<${StandardsPanel} s=${s} d=${d} />`}
@@ -52037,6 +52696,9 @@ function startApp() {
           ${btn({k:'runDQ', title:_cc_t('toolbar.runDataQualityTip','Run data quality checks'), label:_cc_t('toolbar.runDataQuality','Run data quality'),
             icon:'<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
             onClick:function(){ if(window._ccRunDataQualityChecks){ window._ccRunDataQualityChecks(); d({t:A.TAB,v:'dataquality'}); } else { d({t:A.TAB,v:'dataquality'}); } }})}
+          ${btn({k:'check', active:s.tab==='check', title:_cc_t('toolbar.checkTip','Rule sets, classes and quantities'), label:_cc_t('panel.check.title','Model check'),
+            icon:'<path d="M10 6h11M10 12h11M10 18h11"/><path d="M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/>',
+            onClick:function(){ d({t:A.TAB,v:s.tab==='check'?null:'check'}); }})}
           ${btn({k:'dq', active:s.tab==='dataquality', title:_cc_t('toolbar.dataQualityPanel','Data Quality panel'), label:_cc_t('toolbar.dataQuality','Data Quality'),
             icon:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6"/><path d="M9 13h6"/><path d="M9 17h4"/>',
             onClick:function(){ d({t:A.TAB,v:s.tab==='dataquality'?null:'dataquality'}); }})}
@@ -52971,7 +53633,7 @@ function startApp() {
     // models persist only as modelMeta: keyed on its signature (a string), so
     // a storey hide or any other non-persisted model change saves nothing
     // eslint-disable-next-line react-hooks/exhaustive-deps -- persist keyed on the data fields that matter; depending on the whole state would save on every hover/selection change
-    }, [s.clashes, s.issues, s.viewpoints, s.measurements, s.rules, _ccModelMetaSig(s.models), s.triage && s.triage.savedViews, s.triage && s.triage.facets, s.deniedPairs, s.propertyRules, s.smartViews].concat(_CC_VIEW_KEYS.map(function(k){ return s[k]; })));
+    }, [s.clashes, s.issues, s.viewpoints, s.measurements, s.rules, _ccModelMetaSig(s.models), s.triage && s.triage.savedViews, s.triage && s.triage.facets, s.deniedPairs, s.propertyRules, s.checks, s.smartViews].concat(_CC_VIEW_KEYS.map(function(k){ return s[k]; })));
     // on pagehide and on visibilitychange→hidden because beforeunload is
     useEffect(function(){
       function flush() {
@@ -53545,46 +54207,18 @@ function startApp() {
         d({t:A.TAB, v:'rules'});
         if (window._ccToast) window._ccToast(_cc_t('toast.clearanceRuleDraftedFromMeasurement','Clearance rule drafted from measurement.'));
       };
-      // Takeoff aggregation by IFC type filter (T3.4). Walks all models and
-      // sums Qto_*.NetVolume / NetArea / Length across matching elements.
+      // Takeoff by IFC type: length, area and volume in SI (addons/checks.js).
       // Stores result on window._ccLastTakeoff so the panel can render it.
       window._ccComputeTakeoff = function(filter){
         if (!filter) return;
         var st = window._ccLatestState; if(!st) return;
-        var f = String(filter).trim().toLowerCase();
-        var count = 0, totalL = 0, totalA = 0, totalV = 0;
-        var rows = [];
-        (st.models||[]).forEach(function(m){
-          (m.elements||[]).forEach(function(el){
-            var ifc = (el.ifcType || (el.props&&el.props.ifcType) || '').toLowerCase();
-            if (ifc.indexOf(f) < 0) return;
-            count++;
-            var psets = (el.props && (el.props.psets || el.props.quantities)) || {};
-            var qto = null;
-            for (var k in psets) { if (psets.hasOwnProperty(k) && k.indexOf('Qto_')===0) { qto = psets[k]; break; } }
-            if (!qto) return;
-            function num(key, scale){
-              var v = qto[key];
-              if (v == null) return 0;
-              var n = (typeof v === 'object' && v.value != null) ? Number(v.value) : Number(v);
-              if (!isFinite(n)) return 0;
-              return n * (scale||1);
-            }
-            // Heuristic conversion to metres-based: same as element-measure menu
-            function toM(n){ if (n>1000) return n/1000; if (n>10) return n/100; return n; }
-            function toM2(n){ if (n>10000) return n/1e6; if (n>100) return n/1e4; return n; }
-            function toM3(n){ if (n>1e6) return n/1e9; if (n>1000) return n/1e6; return n; }
-            var L = toM(num('Length')), A = toM2(num('NetSideArea')||num('GrossSideArea')||num('NetArea')||num('GrossArea')), V = toM3(num('NetVolume')||num('GrossVolume'));
-            totalL += L; totalA += A; totalV += V;
-            rows.push({modelId:m.id, expressId:el.expressId, ifcType:el.ifcType, name:el.name||'', length:L, area:A, volume:V});
-          });
-        });
+        if (!window._ccChecks) return;
+        var t = window._ccChecks.takeoff(_ccCkModels(st), {each:true, on:[{mode:'add', type:'*' + String(filter).trim() + '*'}],
+          cols:[{key:'@type', how:'group'}, {key:'@name', how:'group'}, {key:'#length', how:'sum'}, {key:'#area', how:'sum'}, {key:'#volume', how:'sum'}]}, _ccCkEnv(st));
         window._ccLastTakeoff = {
-          filter: filter, count: count,
-          totalLength: count?totalL:null,
-          totalArea:   count?totalA:null,
-          totalVolume: count?totalV:null,
-          rows: rows
+          filter: filter, count: t.count,
+          totalLength: t.count ? t.totals[2] : null, totalArea: t.count ? t.totals[3] : null, totalVolume: t.count ? t.totals[4] : null,
+          rows: t.rows.map(function(r) { return {modelId:r.refs[0].modelId, expressId:r.refs[0].expressId, ifcType:r.vals[0], name:r.vals[1] || '', length:r.vals[2], area:r.vals[3], volume:r.vals[4]}; })
         };
         if (window._ccHoverCoordTick) window._ccHoverCoordTick();
       };
@@ -53758,6 +54392,7 @@ function startApp() {
         <div style=${{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',position:'relative',minWidth:0}}>
           <${Header} s=${s} d=${d} />
           ${is2D ? html`<${View2D} s=${s} d=${d} />` : html`<${Viewer} s=${s} d=${d} />`}
+          ${!is2D && s.tab === 'check' && (s.checkView || {}).seg === 'takeoff' && window._ccChecks && html`<${CkTakeoffTable} s=${s} d=${d} />`}
           ${is2D && html`<${ExportBar} s=${s} d=${d} />`}
           ${!is2D && s.tab === 'clashes' && s.clashes.length > 0 && html`<${ClashOverviewHost} key="cc-overview" s=${s} d=${d} />`}
         </div>

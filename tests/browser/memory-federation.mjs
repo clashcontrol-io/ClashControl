@@ -132,8 +132,9 @@ async function openPage(query, atPort) {
       // in-page sampling: runs whenever the main thread yields (between
       // detection chunks); CDP adds samples where V8 can be interrupted
       peak: 0, timer: null,
-      startPeak() { this.peak = performance.memory.usedJSHeapSize; clearInterval(this.timer); this.timer = setInterval(() => { const u = performance.memory.usedJSHeapSize; if (u > this.peak) this.peak = u; }, 5); },
-      stopPeak() { clearInterval(this.timer); const u = performance.memory.usedJSHeapSize; if (u > this.peak) this.peak = u; return this.peak / 1048576; },
+      live: false,
+      startPeak(live) { this.live = live; if (live) gc(); this.peak = performance.memory.usedJSHeapSize; clearInterval(this.timer); this.timer = setInterval(() => { if (live) gc(); const u = performance.memory.usedJSHeapSize; if (u > this.peak) this.peak = u; }, live ? 1500 : 5); },
+      stopPeak() { clearInterval(this.timer); if (this.live) gc(); const u = performance.memory.usedJSHeapSize; if (u > this.peak) this.peak = u; return this.peak / 1048576; },
     };
   });
   const cdp = await context.newCDPSession(page);
@@ -191,7 +192,7 @@ async function fullRun(label, query, atPort) {
   const { page, context, cdp } = await openPage(query, atPort);
   const r = { label };
   r.bootMB = await page.evaluate(() => window.__mem.gcMB());
-  let ps = peakSampler(cdp);
+  const ps = peakSampler(cdp);
   await page.evaluate(() => window.__mem.startPeak());
   r.load = await loadAll(page, FED);
   r.loadPeak = await ps.stop(); r.loadPeakMB = Math.max(r.loadPeak.peakMB, await page.evaluate(() => window.__mem.stopPeak()));
@@ -232,10 +233,12 @@ async function fullRun(label, query, atPort) {
     return { models: ms.length, elements: el, tris: Math.round(tris), batches };
   });
   await page.evaluate(() => window.__mem.gcMB());
-  ps = peakSampler(cdp);
-  await page.evaluate(() => window.__mem.startPeak());
+  // Detection: the garbage is collected before every reading, so the budget is
+  // about memory in use and not about when V8 happened to collect (that alone
+  // moved the number from 630 to 810 MB for the same work).
+  await page.evaluate(() => window.__mem.startPeak(true));
   r.det = await detect(page); // the in-page stop sample follows the commit, before any GC
-  r.detectPeak = await ps.stop(); r.detectPeakMB = Math.max(r.detectPeak.peakMB, await page.evaluate(() => window.__mem.stopPeak()));
+  r.detectPeakMB = await page.evaluate(() => window.__mem.stopPeak());
   r.afterDetectMB = await page.evaluate(() => window.__mem.gcMB());
   if (query === '' && !atPort) {
     // 3. the byte cap never changes the answer
@@ -260,7 +263,7 @@ try {
     console.log('  ' + n.padEnd(22) + mb(old[k]).padStart(12) + mb(lean[k]).padStart(15));
   }
   console.log('  peak sampling (samples / max gap): load ' + old.loadPeak.samples + '/' + old.loadPeak.maxGapMs + ' ms, ' + lean.loadPeak.samples + '/' + lean.loadPeak.maxGapMs +
-    ' ms; detection ' + old.detectPeak.samples + '/' + old.detectPeak.maxGapMs + ' ms, ' + lean.detectPeak.samples + '/' + lean.detectPeak.maxGapMs + ' ms');
+    ' ms');
   console.log('  load ' + old.load.ms + ' / ' + lean.load.ms + ' ms; detection ' + old.det.ms + ' / ' + lean.det.ms + ' ms; cache ' + JSON.stringify(lean.det.cache));
 
   // 1. identity

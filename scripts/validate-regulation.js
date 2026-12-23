@@ -20,7 +20,7 @@ const REGION_CODE_RE = /^[a-zA-Z]{2}(-[a-zA-Z0-9]+)*$/;
 // (validateClassificationTable), shared with the app's registry.
 // Country sections (all optional): geo, dataQuality, naming, format — see
 // country-pack-core.js.
-const OPTIONAL_TOP_KEYS = ['classifications', 'geo', 'dataQuality', 'naming', 'format'];
+const OPTIONAL_TOP_KEYS = ['classifications', 'geo', 'dataQuality', 'naming', 'format', 'templates'];
 const { validateClassificationTable } = require('../clash-discipline-core.js');
 const countryCore = require('../country-pack-core.js');
 
