@@ -115,10 +115,6 @@ What exists (all verified in CI-style runs, see "Verified" below):
   id the native side does not know gets no record (main thread computes it) —
   never a silent "no clash". The per-pair sync `_meshesIntersect` is untouched
   (IPC is async).
-- `addons/local-engine.js`: with the native engine active it no longer shows
-  Install/Download prompts (the panel says the Python engine isn't needed;
-  "Connect to a running engine" stays available and never triggers a
-  download); the Run-panel engine label shows "Native engine".
 
 Verified: `cargo test` (36) and `cargo test --features native` (41) in
 `engine/`; wasm-pack rebuild byte-identical; `cargo test`/`check`/`build` in

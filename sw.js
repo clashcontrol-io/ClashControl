@@ -46,7 +46,6 @@ var PRECACHE = [
   // pinning the eager ones here is safe.
   'addons/training-data.js',
   'addons/pwa.js',
-  'addons/local-engine.js',
   'addons/shared-project.js',
   'addons/revit-bridge.js',
   'addons/data-quality.js',
@@ -122,8 +121,7 @@ self.addEventListener('fetch', function(e) {
   // Never cache API calls — these must always go to the server
   if (parsedUrl.pathname.indexOf('/api/') === 0) return;
 
-  // Never intercept localhost companion apps (local engine :19800/:19801,
-  // Revit Connector :19780, Smart Bridge :19802+, OpenAEC :49100+). Their
+  // Never intercept localhost companion apps (Revit Connector :19780, Smart Bridge :19802+, OpenAEC :49100+). Their
   // probes are EXPECTED to fail when the app isn't running — routed through
   // the SW they surface as unhandled-rejection console noise, and caching
   // their responses would be wrong anyway.

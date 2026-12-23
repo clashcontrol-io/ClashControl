@@ -695,8 +695,6 @@ fail silently.
 | Port | App | Protocol | Client (this repo) | Server repo | Version contract |
 |---|---|---|---|---|---|
 | 19780 | Revit Connector | WebSocket + HTTP health GET / | `addons/revit-bridge.js` | ClashControlConnector | `EXPECTED_PROTOCOL_VERSION '1.0'`; semver handshake in status/pong, major mismatch hard-fails |
-| 19800 | Local clash engine | HTTP: GET /status, GET+POST /update, POST /detect | `addons/local-engine.js` | ClashControlEngine | version-agnostic; /status polled, version change forces reconnect |
-| 19801 | Local engine progress | WebSocket: progress/phase/complete | `addons/local-engine.js` | ClashControlEngine | optional — engine falls back to HTTP-only without websockets pkg |
 | 19802 | Smart Bridge ↔ browser | WebSocket (tool relay) | `addons/smart-bridge.js` | this repo: `smart-bridge-server.js` (released as `bridge-v*`) | `bridge-version.json`; addon checks GitHub releases for updates |
 | 19803 | Smart Bridge chat/REST | HTTP: /chat, /llm/autodetect, /llm/config | `addons/smart-bridge.js`, Ask AI nudge | this repo: `smart-bridge-server.js` | /llm/autodetect 404 ⇒ pre-0.3.0 Connector, addon falls back to manual presets |
 | 49100–49115 | OpenAEC siblings (open-pointcloud-studio) | HTTP: /health probe, parallel port scan | `addons/openaec-bridge.js` | open-pointcloud-studio | `s.openaecBridge` state only; no UI consumer yet |
@@ -975,3 +973,7 @@ A shard worker opens the `File` with `OpenModelFromCallback` + `FileReaderSync` 
 - **Dead commands fixed:** sort, render style, theme, grid / axes / markers, fly to clash, create and switch project sent actions the reducer did not know, and reported success. The test compares every dispatched action with the reducer.
 - **Headless:** `mcp-server.js --mcp --headless` starts bridge + invisible browser with `?connect=ai`. `open_model {path}`: the bridge offers that one file once at `/file/<random>`, to the paired page only.
 - **Ask AI:** the client no longer calls `/api/nl` (the endpoint stays for old clients). Without an AI the panel shows the connect card; the fixed offline commands still work from the palette. With a model behind the bridge (`/llm/health`) the panel is its chat.
+
+### 21.72 No separate clash engine any more (2026-12-23)
+
+`addons/local-engine.js` (the client of the Python `ClashControlEngine`, port 19800) is removed; all checks run in the browser (WASM / worker pool) or, in the desktop app, natively. Measured before removing it: 14,546 pairs took 44–92 s in the Python engine against 0.08–0.17 s for the Rust code behind the WASM, and the Python engine lost findings without scipy/numba. A Rust version of that engine (same code, HTTP, identical results) was built and measured too, 4 cores, browser vs engine: 22,000 elements 0.8–1.7 s vs 1.5–2.9 s; 2,316 dense elements 1.4–1.8 s vs 4.8–6.6 s. Sending the triangles to another program costs more than the check. Don't bring it back without a measurement that says otherwise. Older mentions of a "local engine" in these notes are history; stored clashes with `source:'local_engine'` still load.

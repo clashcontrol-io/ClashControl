@@ -140,7 +140,7 @@
 
   <!-- CSP: restrict resource loading to known CDN origins -->
   <!-- 'unsafe-eval' required by pdf.js v3 for custom font rendering (CFF/Type1 font programs) -->
-  <!-- Includes localhost:* and 127.0.0.1:* for addon servers (Smart Bridge, Revit Bridge, LocalEngine). -->
+  <!-- Includes localhost:* and 127.0.0.1:* for addon servers (Smart Bridge, Revit Bridge). -->
   <!-- NOTE: IPv6 literals ([::1]) are intentionally absent — Chrome's CSP engine treats them as
        "invalid source" and ignores them, so they can never be whitelisted. Addons must use 127.0.0.1. -->
   <!-- 'unsafe-eval' in script-src: kept deliberately. Our own code (the htm
@@ -2051,7 +2051,7 @@ function startApp() {
   var _ccAddonActive = {};  // {id: true/false} — persisted in localStorage
   var _ccAddonFiles = {
     'training-data':'addons/training-data.js', 'pwa':'addons/pwa.js',
-    'local-engine':'addons/local-engine.js', 'shared-project':'addons/shared-project.js',
+    'shared-project':'addons/shared-project.js',
     'revit-bridge':'addons/revit-bridge.js', 'data-quality':'addons/data-quality.js',
     'smart-bridge':'addons/smart-bridge.js', 'pointcloud':'addons/pointcloud.js',
     'geoplace':'addons/geoplace.js', 'accessibility':'addons/accessibility.js',
@@ -9687,58 +9687,15 @@ function startApp() {
   }
   // Stamps the human default title ("Supply duct L0 through Corridor wall L0 —
   // opening too small") on a clash unless an AI/user title owns it. Shared
-  // implementation: clash-classification-core.js (also used by the local engine).
+  // implementation: clash-classification-core.js.
   function _ccApplyDefaultTitle(c) {
     var core = window._ccClashClassificationCore;
     if (core && typeof core.applyDefaultTitle === 'function') core.applyDefaultTitle(c);
     return c;
   }
-  // Results that did not come from the browser engine's clash-object builder
-  // (the local engine) get the same contact classification + role + opening
-  // annotations after the fact.
-  function _ccAnnotateClashes(clashes, models) {
-    if (!clashes || !clashes.length) return;
-    var _pIdx = null, _rIdx = typeof _ccRoleIndex === 'function' ? _ccRoleIndex(models) : null;
-    try { _pIdx = _ccBuildProvisionIndex(models, _rIdx); } catch (e) { _pIdx = null; }
-    var byModel = {};
-    (models || []).forEach(function(m) {
-      var map = {};
-      (m.elements || []).forEach(function(el) { map[el.expressId] = el; });
-      byModel[m.id] = { m: m, els: map };
-    });
-    clashes.forEach(function(c) {
-      var a = byModel[c.modelAId], b = byModel[c.modelBId];
-      var eA = a && a.els[c.elemA], eB = b && b.els[c.elemB];
-      if (!eA || !eB) return;
-      // Same crossing-vs-contact rule as the browser engine (_ccTouchVerdict):
-      // the local engine reports every surface hit as hard and every touch as
-      // a 0 mm clearance; a touch is a 'contact', never a hard/soft clash.
-      if ((c.type === 'hard' || (c.type === 'soft' && c.distance === 0)) && eA.meshes && eB.meshes) {
-        var _v = null;
-        try { _v = _ccTouchVerdict(eA, eB); } catch (e) { _v = null; }
-        if (_v === 'contact') { c.type = 'contact'; c.distance = 0; c.clearanceMm = 0; }
-      }
-      if (c.roleA === undefined) c.roleA = _ccRoleOfElement(eA, a.m);
-      if (c.roleB === undefined) c.roleB = _ccRoleOfElement(eB, b.m);
-      if ((c.type === 'hard' || c.type === 'soft') && c.opening === undefined) {
-        var st = null;
-        try { st = _ccOpeningStatusForPair(eA, eB, c.type); } catch (e) { st = null; }
-        if (st) c.opening = st;
-      }
-      if ((c.type === 'hard' || c.type === 'soft') && c.provision === undefined) {
-        var pst = null;
-        try { pst = _ccProvisionStatusForPair(eA, a.m, eB, b.m, c.type, _pIdx, _rIdx); } catch (e) { pst = null; }
-        if (pst) c.provision = pst;
-      }
-      if (c.roleGroup === undefined && _rIdx && typeof _ccClashRoleGroup === 'function') { var _rg = _ccClashRoleGroup(eA, eB, _rIdx); if (_rg) c.roleGroup = _rg; }
-      // Roles + opening are now known: regenerate the default title so a
-      // local-engine clash is titled exactly like the browser engine's.
-      _ccApplyDefaultTitle(c);
-    });
-  }
   // ── Intersection exceptions + "A requires B" (clash-exceptions-core.js) ──
   // Post-classification on the run's final clash list, after every engine
-  // path (browser JS / WASM / Engine / pool / native, local engine) — so the
+  // path (browser JS / WASM / Engine / pool / native) — so the
   // annotations are identical whichever path produced the list; the kernel,
   // BVH and candidates are untouched. Nothing runs (the result is returned
   // exactly as the engine made it) unless one of rules.exceptions is on.
@@ -13329,43 +13286,13 @@ function startApp() {
       window.dispatchEvent(new Event('cc-detect-progress'));
       if (_userCb) _userCb(done, total);
     };
-    var state = window._ccLatestState;
     // Role suggestions for this run (both engines): which elements the
     // rules.roleChoices leave out, reported with the result — never silent.
     var _runExcluded = typeof _ccRoleExclusions !== 'function' ? null : _ccRoleExclusions(_ccRoleIndex(models), rules, (function(){
       var ids = {}; _ccResolveModelScope(models, rules.modelA).concat(_ccResolveModelScope(models, rules.modelB)).forEach(function(m){ ids[m.id] = m; });
       return Object.keys(ids).map(function(k){ return ids[k]; });
     })());
-    var useLocal = state && state.localEngine && state.localEngine.active && state.localEngine.available && window._detectOnLocalEngine;
-    // Capability gate: the local engine silently ignores several rule
-    // fields (see addons/local-engine.js wire-contract note). Refuse the
-    // local-engine path outright for rules it can't honor and can't be
-    // corrected client-side, rather than let it return under-filtered
-    // "faster" results without saying so.
-    if (useLocal && typeof window._ccLocalEngineCanHandle === 'function') {
-      var _leCap = window._ccLocalEngineCanHandle(rules, models);
-      if (!_leCap.ok) {
-        useLocal = false;
-        if (window._ccToast) window._ccToast(_cc_t('toast.usingBrowserEngineLocalEngine','Using browser engine — local engine can’t honor this ruleset ({reason})',{reason:_leCap.reason}), 'info');
-        else console.log('[Detection] Local engine skipped: ' + _leCap.reason);
-      }
-    }
-    var work;
-    if (useLocal) {
-      // A local-engine run doesn't feed the smart re-run memo, so the browser
-      // baseline can no longer be trusted to describe the current models.
-      _ccRunMemo = null;
-      work = window._detectOnLocalEngine(models, rules, onProgress).then(function(result) {
-        if (result !== null && gen === _ccDetectGeneration) {
-          try { _ccAnnotateClashes(result, models); } catch (e) { console.warn('[Detect] clash annotation failed:', e); }
-          return result;
-        }
-        // Fallback to browser engine
-        return _browserDetect(models, rules, onProgress, gen);
-      });
-    } else {
-      work = _browserDetect(models, rules, onProgress, gen);
-    }
+    var work = _browserDetect(models, rules, onProgress, gen);
     // Always resolve to a definitively outcome-tagged result — regardless of
     // the concurrencyV2 migration flag. Before this fix, the normalization
     // below (and the coordinator's stale-generation check) only ran when a
@@ -13434,11 +13361,7 @@ function startApp() {
   }
   // Resolve a model-scope selector (modelA/modelB) to the concrete list of
   // models it selects. This is the single source of truth for scope semantics —
-  // the browser engine's own `pick()` (below) delegates here, and the local
-  // engine addon calls it via `window._ccResolveModelScope` so a scoped run
-  // resolves identically on both engines (the local engine only understands
-  // 'all' or an exact model id, so the addon uses this to decide whether a
-  // scope is expressible locally or must fall back — see local-engine.js).
+  // the engine's own `pick()` (below) delegates here.
   function _ccResolveModelScope(models, id) {
     models = models || [];
     if (id === 'all') return models;
@@ -13619,9 +13542,8 @@ function startApp() {
       } catch(e) {}
     }
     _phase('Preparing geometry');
-    // Delegates to the hoisted `_ccResolveModelScope` (single source of truth,
-    // also used by the local-engine addon) so the browser and local engines
-    // resolve modelA/modelB scopes identically. The orchestrator only ever sees
+    // Delegates to the hoisted `_ccResolveModelScope` (single source of truth).
+    // The orchestrator only ever sees
     // model NAMES (get_status/get_clashes never expose the internal UUID id), so
     // a scoped run_detection passes a name — name/rawName/substring resolution
     // lives in _ccResolveModelScope.
@@ -13707,7 +13629,7 @@ function startApp() {
       return {dx:Math.round(sz.x*1000*10)/10, dy:Math.round(sz.y*1000*10)/10, dz:Math.round(sz.z*1000*10)/10};
     }
     // Type-label / default-title logic lives in clash-classification-core.js
-    // (shared with addons/local-engine.js so both engines title a pair
+    // (shared with the server titles and exports, so all title a pair
     // identically). The fallbacks only cover the core script failing to load.
     function _niceTypeLabel(t) {
       var core = window._ccClashClassificationCore;
@@ -14976,8 +14898,7 @@ function startApp() {
   // Run-scope coverage (CLAUDE.md Item 2, tightened R3 follow-up): the A-
   // and B-side model ids a specific detection rule set (modelA/modelB)
   // could actually examine, via _ccResolveModelScope — the single source
-  // of truth for scope resolution, also consulted by the local-engine
-  // adapter. Returns {a, b} (kept SEPARATE, not merged into one set) so the
+  // of truth for scope resolution. Returns {a, b} (kept SEPARATE, not merged into one set) so the
   // reconciliation wrapper below can check whether a prior clash's pair
   // could actually have been FORMED by this run's A/B grouping, not just
   // "both endpoints somewhere in the combined scope" — merging into one
@@ -27917,7 +27838,7 @@ function startApp() {
     var e = _ccRunRoleIdx && _ccRunRoleIdx.byEl.get(el);
     return !!(e && e.group !== 'space' && _ccDisciplineCore.roleChoice(e.group, rules) === 'exclude');
   }
-  window._ccRoleExcluded = _ccRoleExcluded; // local-engine payload filter (same rule as the sweeps)
+  window._ccRoleExcluded = _ccRoleExcluded;
   // Excluded element counts per group (reported with the result; never silent).
   function _ccRoleExclusions(idx, rules, models) {
     var out = {}, any = false;
@@ -32398,39 +32319,6 @@ function startApp() {
 
           <!-- Type-pair tolerances -->
           ${_renderTypePairTolerances(rules, models, tpState, setTPState, d)}
-
-          <!-- Engine selector (browser ↔ local Python, ↔ WASM) -->
-          ${(function(){
-            var le = s.localEngine || {};
-            var we = s.wasmEngine || {};
-            var engineLabel, engineDot, engineHint, onClickEngine;
-            if (le.active && le.available) {
-              engineLabel = 'ClashControlEngine'; engineDot = 'var(--color-success)';
-              engineHint = _cc_t('run.engineLocalHint','Local server · exact mesh intersection');
-              onClickEngine = function(){ try{ if(window._ccDeactivateAddon) window._ccDeactivateAddon('local-engine'); }catch(e){} };
-            } else if (window._ccNativeNarrow) {
-              engineLabel = _cc_t('run.engineNative','Native engine'); engineDot = 'var(--color-success)';
-              engineHint = _cc_t('run.engineNativeHint','All CPU cores · desktop app');
-              onClickEngine = function(){ try{ if(window._ccActivateAddon) window._ccActivateAddon('local-engine'); }catch(e){} };
-            } else if (we.active) {
-              engineLabel = _cc_t('run.engineWasm','WASM engine'); engineDot = 'var(--color-success)';
-              engineHint = _cc_t('run.engineWasmHint','Hardware-accelerated · in-browser');
-              onClickEngine = function(){ try{ if(window._ccActivateAddon) window._ccActivateAddon('local-engine'); }catch(e){} };
-            } else {
-              engineLabel = _cc_t('run.engineBrowser','Browser engine'); engineDot = 'var(--text-faint)';
-              engineHint = _cc_t('run.engineBrowserHint','Built-in JavaScript AABB+BVH engine');
-              onClickEngine = function(){ try{ if(window._ccActivateAddon) window._ccActivateAddon('local-engine'); }catch(e){} };
-            }
-            return html`<button onClick=${onClickEngine}
-              title=${_cc_t('run.clickToSwitchEngine','Click to switch detection engine')}
-              style=${{...S_BTN,width:'100%',padding:'var(--space-1) var(--space-2)',marginBottom:'var(--space-1)',
-                background:'var(--bg-secondary)',color:'var(--text-secondary)',border:'1px solid var(--border)',
-                display:'flex',alignItems:'center',gap:'var(--space-2)',fontSize:'var(--text-2xs)',justifyContent:'flex-start',textAlign:'left'}}>
-              <span style=${{width:6,height:6,borderRadius:'50%',background:engineDot,flexShrink:0}}></span>
-              <span style=${{fontWeight:600,color:'var(--text-primary)'}}>${engineLabel}</span>
-              <span style=${{color:'var(--text-faint)',fontSize:'var(--text-2xs)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${engineHint}</span>
-            </button>`;
-          })()}
 
           <!-- Run / Stop button -->
           ${s.detecting ? html`<button onClick=${function(){cancelDetection()}}
@@ -51148,7 +51036,7 @@ function startApp() {
               position:'absolute',right:'100%',top:-5,marginRight:'2px',zIndex:'calc(var(--z-dropdown) + 2)',minWidth:180,
               background:'var(--surface)',border:'1px solid var(--hairline-strong)',
               borderRadius:'var(--radius-md)',boxShadow:'var(--shadow-lifted)',padding:'var(--space-1) 0'}}>
-              ${[['revit-bridge',_cc_t('avatar.revitConnector','Revit Connector')],['local-engine',_cc_t('avatar.clashEngine','Clash Engine')],['smart-bridge',_cc_t('avatar.smartBridge','Smart Bridge')]].map(function(it){
+              ${[['revit-bridge',_cc_t('avatar.revitConnector','Revit Connector')],['smart-bridge',_cc_t('avatar.smartBridge','Smart Bridge')]].map(function(it){
                 var _hint = '';
                 try {
                   if (it[0]==='revit-bridge' && s.revitDirect && s.revitDirect.connected) _hint = _cc_t('avatar.connected','connected');
@@ -51902,19 +51790,6 @@ function startApp() {
             textLabel:_cc_t('toolbar.runShort','Run'),
             icon:'<polygon points="6 3 20 12 6 21 6 3"/><path d="M6 12h14"/>',
             onClick:function(){ if(s.detecting) return; d({t:A.SHOW_RUN_MODAL, v:true}); }})}
-          ${(function(){
-            var le=s.localEngine||{}, we=s.wasmEngine||{};
-            var lbl, dot, hint, click;
-            if(le.active && le.available){ lbl=_cc_t('engine.local','Local'); dot='var(--color-success)'; hint=_cc_t('engine.localTip','Local engine on this computer (faster on large models). Click to use the browser engine.'); click=function(){if(window._ccDeactivateAddon)window._ccDeactivateAddon('local-engine');}; }
-            else if(we.active){ lbl=_cc_t('engine.fast','Fast'); dot='var(--color-success)'; hint=_cc_t('engine.fastTip','Accelerated engine in the browser. Click to try the local engine.'); click=function(){if(window._ccActivateAddon)window._ccActivateAddon('local-engine');}; }
-            else { lbl=_cc_t('engine.browser','Browser'); dot='var(--text-faint)'; hint=_cc_t('engine.browserTip','Built-in engine. Click to use the local engine (needs the ClashControl Engine app running).'); click=function(){if(window._ccActivateAddon)window._ccActivateAddon('local-engine');}; }
-            return html`<button onClick=${click} title=${hint} aria-label=${_cc_t('topToolbar.engine','Engine') + ': ' + lbl}
-              style=${{flexShrink:0,height:30,padding:'0 var(--space-2)',background:'var(--bg-secondary)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',cursor:'pointer',fontFamily:'var(--font-body)',fontSize:'var(--text-2xs)',color:'var(--text-secondary)',display:'inline-flex',alignItems:'center',gap:'var(--space-1)',whiteSpace:'nowrap'}}>
-              <span data-cc-status="1" aria-hidden="true" style=${{width:8,height:8,borderRadius:'50%',background:dot,flexShrink:0}}></span>
-              <span class="cc-tb-wide" style=${{color:'var(--text-muted)',fontSize:'var(--text-xs)'}}>${_cc_t('topToolbar.engine','Engine')}</span>
-              <span style=${{fontWeight:'var(--weight-semibold)',color:'var(--text-primary)',fontSize:'var(--text-xs)'}}>${lbl}</span>
-            </button>`;
-          })()}
           ${btn({k:'conflicts', active:s.tab==='clashes', title:_cc_t('toolbar.conflictsList','Clashes list'), label:_cc_t('toolbar.conflicts','Clashes'),
             icon:'<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>',
             onClick:function(){ d({t:A.TAB,v:s.tab==='clashes'?null:'clashes'}); }})}

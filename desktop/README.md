@@ -19,8 +19,7 @@ unchanged, `null`).
 At startup `addons/tauri-bridge.js` diffs the commands against the JS
 reference (same self-check idea as `addons/wasm-engine.js`) and only then
 publishes `window._ccNativeNarrow`, which the core's narrow-phase pool layer
-uses instead of Web Workers. On any error the run falls back to WASM/JS, and
-the Python local-engine install prompts are hidden in the desktop app.
+uses instead of Web Workers. On any error the run falls back to WASM/JS.
 
 Test it:
 
