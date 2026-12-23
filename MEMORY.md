@@ -26,7 +26,7 @@
 - **Collaboration:** two transports, one model — cloud project key (Neon `shared_changes` append-only log, cursor pull, edit-key-gated project DELETE, §21.56) and shared folder (per-user append-only change files, §21.55); records ↔ app state in `shared-session-core.js`, conflicts from the change graph (`shared-log-core.js`) shown to everyone, incl. delete vs edit; viewpoints, confirm-created issues, notes and issues shared.
 - **Other:** walk mode, section planes/box, PWA, i18n (`_cc_t`, `locales/nl.json` complete + `ja.json` starter, browser-language auto-detect that is never persisted and only for packs with manifest `coverage` ≥ 0.95), country packs (nl + geo-only be/ch/gb), WCAG-AA tokens (axe: 0 violations light/dark/mobile on the main screens).
 
-**Addons (`addons/`):** accessibility, align, data-quality, geoplace, local-engine, openaec-bridge, pointcloud, pwa, revit-bridge, shared-project, smart-bridge, splat, tiles, tauri-bridge (desktop only, inert in the browser), training-data, visibility, wasm-engine (+ `wasm-engine-pkg/`).
+**Addons (`addons/`):** accessibility, align, data-quality, geoplace, openaec-bridge, pointcloud, pwa, revit-bridge, shared-project, smart-bridge, splat, tiles, tauri-bridge (desktop only, inert in the browser), training-data, visibility, wasm-engine (+ `wasm-engine-pkg/`).
 
 **Non-addon core modules** (plain `<script defer>`, required, all `// @ts-check`): `cc-runtime.js`, `safety-migrations.js`, `storage-core.js`, `clash-{discipline,assignment,identity,reconciliation,classification,triage,exceptions,history}-core.js`, `model-diff-core.js`, `project-codec.js`, `shared-log-core.js`, `shared-session-core.js`, `section-clipping.js`, `viewer-{camera,pick,gizmo}-core.js`, `viewer-pick-index.js`, `occlusion-core.js`, `renderer-contract.js`, `analytics-consent.js`.
 
@@ -346,6 +346,7 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 
 ## Active Work
 
+- ~~2026-12-23: separate clash engine removed (browser is faster, measured; INTERNALS §21.72); big IFC files read from disk in Chrome / Edge, source files stored as files (§21.73); Revit GlobalId encoding fixed in ClashControlConnector (patch, needs push access there; ClashControlEngine can be archived).~~ (2026-12-23)
 - ~~2026-12-23: own AI instead of the built-in assistant, ClashControl as an MCP server with one command registry, headless mode (branch `claude/elegant-cori-7mrtsq`). INTERNALS §21.71.~~ (2026-12-23)
 - ~~2026-12-23: penetration depth far too large on L / U / I shapes (branch `claude/elegant-cori-7mrtsq`), found while evaluating rust-anything and signed distance fields; checked on the Schependomlaan subcontractor models (CC BY 4.0, not in the repo). INTERNALS §21.65.~~ (2026-12-23)
 - ~~2026-10-28: section lost on refresh / workspace switch, selection carried into another project → state-scope registry.~~ (2026-10-28)

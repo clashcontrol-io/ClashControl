@@ -238,6 +238,9 @@ jobs:
       - name: ClashControl as an MCP server without a window — open, check, measure, walk, export; the Connect AI card
         run: node tests/browser/ai-first.mjs
 
+      - name: Big IFC files read from disk without a copy; other browsers keep one and are told
+        run: node tests/browser/disk-files.mjs
+
       - name: Section planes follow a building rotated in plan
         run: node tests/browser/section-plane-alignment.mjs
 

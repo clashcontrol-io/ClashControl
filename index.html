@@ -2815,7 +2815,8 @@ function startApp() {
       // (preserving every clash/issue reference) without re-parsing. The stub
       // holds only display metadata (no geometry).
       case A.PARK_MODEL: {
-        var _pkm = s.models.find(function(m){return m.id===a.id;});
+        // a.model: a stored model that could not be read yet, never loaded
+        var _pkm = s.models.find(function(m){return m.id===a.id;}) || a.model;
         if (!_pkm) return s;
         _clearElCaches(_pkm);
         var _stub = {
@@ -3331,7 +3332,66 @@ function startApp() {
       });
     });
   }
-  function idbSaveFile(id, name, buffer, projectId, sidecarData, meta) {
+  // ── Big files stay on the user's disk (docs/INTERNALS.md §21.73) ──
+  // Chrome and Edge hand out a file handle we can store instead of a copy.
+  // f._ccHandle (a handle or a promise for one) is set where a file enters.
+  var DISK_FILE_MIN = 200 * 1024 * 1024;
+  function _ccCanReadFromDisk() { return typeof window.showOpenFilePicker === 'function'; }
+  function _ccNudgeDiskBrowser() {
+    if (_ccCanReadFromDisk() || _ccNudgeDiskBrowser.done || window.__TAURI_INTERNALS__) return;
+    _ccNudgeDiskBrowser.done = true;
+    if (window._ccToast) window._ccToast(_cc_t('toast.diskNudge','This browser keeps a copy of every big file. Chrome or Edge on a computer can read them from where they are, without a copy.'), 'long');
+  }
+  // What to store for a loaded file: the file itself (the browser copies it
+  // disk to disk, never through memory), or only where it is.
+  function _ccFileSource(f) {
+    if (f.size < DISK_FILE_MIN || (((window._ccLatestState||{}).prefs||{}).bigFiles === 'copy')) return Promise.resolve(f);
+    _ccNudgeDiskBrowser();
+    return Promise.resolve(f._ccHandle).then(function(h) {
+      if (!h || h.kind !== 'file') return f;
+      if (window._ccToast) window._ccToast(_cc_t('toast.diskKept','“{name}” is read from where it is on your computer, without a copy. Leave it in that place.',{name:f.name}));
+      return { handle: h, mtime: f.lastModified };
+    }).catch(function() { return f; });
+  }
+  // The stored file of a record as a File/Blob/ArrayBuffer. Rejects with
+  // err.ccDisk when the original on disk cannot be read (now).
+  function _ccEntryFile(entry) {
+    if (!entry || !entry.handle) return Promise.resolve((entry && entry.buffer) || null);
+    function fail(msg) { var e = new Error(msg); e.ccDisk = true; throw e; }
+    var h = entry.handle, opt = { mode: 'read' };
+    return h.queryPermission(opt).then(function(p) {
+      return p === 'granted' ? p : h.requestPermission(opt).catch(function() { return p; }); // rejects without a click
+    }).then(function(p) {
+      if (p !== 'granted') fail(_cc_t('disk.needsPermission','the browser needs your permission to read this file'));
+      return h.getFile().catch(function() { fail(_cc_t('disk.moved','the file is no longer in its old place; add it again')); });
+    }).then(function(f) {
+      f._ccHandle = h;
+      if (entry.mtime && f.lastModified !== entry.mtime && window._ccToast) window._ccToast(_cc_t('toast.diskChanged','“{name}” has changed on your computer. This is the newest version.',{name:entry.name}));
+      return f;
+    });
+  }
+  function _ccEntryBuffer(entry) {
+    return _ccEntryFile(entry).then(function(b) { return b instanceof Blob ? b.arrayBuffer() : b; });
+  }
+  // Model file picker: with handles where the browser has them, else the input.
+  function _ccPickFiles(input, cb) {
+    if (!input) return;
+    if (!_ccCanReadFromDisk()) { input.click(); return; }
+    window.showOpenFilePicker({ multiple: true, types: [{ accept: { 'application/octet-stream': input.accept.split(',') } }] }).then(function(hs) {
+      return Promise.all(hs.map(function(h) { return h.getFile().then(function(f) { f._ccHandle = h; return f; }); }));
+    }).then(cb).catch(function(e) { if (!e || e.name !== 'AbortError') input.click(); });
+  }
+  // The files of a drop; handles can only be asked for during the event.
+  function _ccDroppedFiles(dt) {
+    var items = Array.prototype.filter.call(dt.items || [], function(it) { return it.kind === 'file'; });
+    return Array.prototype.map.call(dt.files || [], function(f, i) {
+      if (items[i] && items[i].getAsFileSystemHandle) f._ccHandle = items[i].getAsFileSystemHandle().catch(function() { return null; });
+      return f;
+    });
+  }
+
+  // source: a File/Blob/ArrayBuffer to copy, or {handle, mtime} (_ccFileSource)
+  function idbSaveFile(id, name, source, projectId, sidecarData, meta) {
     // Models on disk are the offline story — ask the browser to protect
     // them from storage-pressure eviction (one-time, silent if denied).
     try {
@@ -3350,7 +3410,8 @@ function startApp() {
           var getReq = store.get(id);
           getReq.onsuccess = function() {
             var prev = getReq.result || {};
-            var record = {id:id, name:name, buffer:buffer, projectId:projectId||'default', savedAt:Date.now()};
+            var record = {id:id, name:name, projectId:projectId||'default', savedAt:Date.now()};
+            if (source.handle) { record.handle = source.handle; record.mtime = source.mtime; } else record.buffer = source;
             if (sidecarData) record.sidecar = sidecarData;
             else if (prev.sidecar) record.sidecar = prev.sidecar;
             if (meta) record.meta = meta;
@@ -3365,10 +3426,15 @@ function startApp() {
       });
     }
     return attempt().catch(function(e) {
+      // A browser that cannot store files or handles gets the bytes.
+      if (!_ccIsQuotaError(e) && !(source instanceof ArrayBuffer)) {
+        return (source.handle ? source.handle.getFile() : Promise.resolve(source)).then(function(f) { return f.arrayBuffer(); })
+          .then(function(b) { source = b; return attempt(); });
+      }
       // Quota pressure: free derived data (geo cache, oldest first) and
       // retry once — losing a rebuildable cache beats losing the model.
       if (!_ccIsQuotaError(e)) throw e;
-      var needed = (buffer && buffer.byteLength ? buffer.byteLength : 0) * 2 || 50 * 1024 * 1024;
+      var needed = (source.byteLength || source.size || 0) * 2 || 50 * 1024 * 1024;
       return _ccEvictGeoCacheBytes(needed).then(function(freed) {
         if (!freed) throw e;
         return attempt();
@@ -3376,6 +3442,7 @@ function startApp() {
     }).then(function() { _ccScheduleBudgetCheck(); }).catch(function(e) {
       if (_ccIsQuotaError(e) && window._ccToast) {
         window._ccToast(_cc_t('toast.browserStorageIsFullIs','Browser storage is full — "{name}" is loaded but not saved for offline use. Free up space in Settings → Privacy & Data.',{name:name}));
+        _ccNudgeDiskBrowser();
       }
       console.warn('Failed to save IFC to IndexedDB:', e);
     });
@@ -3439,7 +3506,8 @@ function startApp() {
   window._ccReloadModelFull = function(modelId) {
     var s = window._ccLatestState || {};
     idbGetProjectFile(s.activeProject || 'default', modelId).then(function(f) {
-      if (!f || !f.buffer) { if (window._ccToast) window._ccToast(_cc_t('toast.originalFileNotFoundIn','Original file not found in browser storage — re-add it via + Add.')); return; }
+      return _ccEntryFile(f).then(function(src) {
+      if (!src) { if (window._ccToast) window._ccToast(_cc_t('toast.originalFileNotFoundIn','Original file not found in browser storage — re-add it via + Add.')); return; }
       window._ccNextLoadScope = null;
       // _ccLoadFiles routes through maybeScopeThenProcess like any other
       // load trigger — without this, a multi-storey file with the storey
@@ -3448,8 +3516,9 @@ function startApp() {
       // full" (and stalling forever if nothing is listening to confirm it,
       // as this function's own auto-background-complete caller does not).
       window._ccSkipScopeCheckOnce = true;
-      if (window._ccLoadFiles) window._ccLoadFiles([new File([f.buffer], f.name)]);
-    });
+      if (window._ccLoadFiles) window._ccLoadFiles([src._ccHandle ? src : new File([src], f.name)]);
+      });
+    }).catch(function(e) { if (window._ccToast) window._ccToast(_cc_t('toast.couldnTRestore','Couldn’t restore “{v1}” — {v2}',{v1:((s.models||[]).find(function(m){return m.id===modelId;})||{}).name||'',v2:e.message}), 'error'); });
   };
 
   // ── Park / restore inactive models (memory relief) ───────────────
@@ -3462,7 +3531,7 @@ function startApp() {
   //
   // Module-level twin of the project-loader's nested `_restoreCacheOrColdParse`
   // (kept in sync by hand — both must apply the same cache-vs-cold-parse policy).
-  // getEntry() resolves the stored file entry ({id, name, buffer, sidecar});
+  // getEntry() resolves the stored file entry ({id, name, buffer or handle, sidecar});
   // it is called only where the policy needs the IFC: no usable cache, a
   // cache whose flags need the source checked (_ccGeoCacheLacksSpaces), or a
   // cold-parse fallback — a current cache restores without reading the file.
@@ -3490,8 +3559,9 @@ function startApp() {
     });
   }
   function _ccColdParseParkedEntry(entry) {
-    if (!entry || !entry.buffer) return Promise.resolve(null); // no cache AND no source → cannot restore
-    return loadIFC(entry.buffer, DISC[0].c, function(){}).then(function(result) {
+    return _ccEntryBuffer(entry).then(function(buf) {
+      return buf ? loadIFC(buf, DISC[0].c, function(){}) : null; // no cache AND no source → cannot restore
+    }).then(function(result) {
       if (result) idbSaveGeoCacheFresh(entry.id, _geoSerialize(result, true));
       return result;
     });
@@ -3505,7 +3575,7 @@ function startApp() {
   // its key + the validator's verdict stored with it (IDB_GEOOK, same answer
   // as validating the record now — a stored record never changes and every
   // write stores its verdict in the same transaction), the IFC by the
-  // project's file keys (every stored file record carries its buffer). A
+  // project's file keys (every stored file record carries its file or its place on disk). A
   // v8 record written before the verdict store existed is read and
   // validated as before.
   function _ccModelIsRestorable(model) {
@@ -3518,7 +3588,7 @@ function startApp() {
         return new Promise(function(resolve) {
           var st = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE);
           var req = st.indexNames.contains('projectId') ? st.index('projectId').getAllKeys(pid) : null;
-          if (!req) { idbGetProjectFile(pid, model.id).then(function(f) { resolve(!!(f && f.buffer)); }); return; }
+          if (!req) { idbGetProjectFile(pid, model.id).then(function(f) { resolve(!!(f && (f.buffer || f.handle))); }); return; }
           req.onsuccess = function() { resolve((req.result || []).indexOf(model.id) !== -1); };
           req.onerror = function() { resolve(false); };
         });
@@ -3787,9 +3857,10 @@ function startApp() {
         }
         // Same classification + space-boundary placement as every other load
         // path; the parked stub's discipline (possibly user-chosen) is kept.
-        _ccClassifyLoadedResult(result, stub.name || '');
+        var _disc = _ccClassifyLoadedResult(result, stub.name || '');
         var restoredModel = Object.assign({
-          id: id, name: stub.name, discipline: stub.discipline, color: stub.color,
+          id: id, name: stub.name, discipline: stub.discipline || _disc,
+          color: stub.color || (DISC.find(function(x){return x.id===_disc;}) || DISC[0]).c,
           tag: stub.tag || '', meshes: result.meshes, elements: result.elements,
           storeys: result.storeys || [], storeyData: result.storeyData || [],
           spatialHierarchy: result.spatialHierarchy || {}, relatedPairs: result.relatedPairs || {},
@@ -20812,7 +20883,7 @@ function startApp() {
           setTimeout(function(){
             t.style.opacity = '0';
             setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, 220);
-          }, kind === 'error' ? 6000 : 3800);
+          }, kind === 'error' || kind === 'long' ? 6000 : 3800);
         } catch(e) {}
       };
       if (!window._ccToast) {
@@ -26560,7 +26631,7 @@ function startApp() {
     // _setGlobalLoading is the shared top-level function defined near
     // window._ccAutoParkPass — kept local variable removed to avoid shadowing.
     function _coldParseAndCache(entry) {
-      return loadIFC(entry.buffer, DISC[0].c, function(){})
+      return _ccEntryBuffer(entry).then(function(buf) { return loadIFC(buf, DISC[0].c, function(){}); })
         .then(function(result) {
           if (result) idbSaveGeoCacheFresh(entry.id, _geoSerialize(result, true));
           return result;
@@ -26615,7 +26686,7 @@ function startApp() {
             var disc = _ccClassifyLoadedResult(result, entry.name);
             var dObj = DISC.find(function(x){return x.id===disc;});
             var col = dObj ? dObj.c : DISC[0].c;
-            var fSize = result.stats ? result.stats.fileSize : entry.buffer.byteLength;
+            var fSize = result.stats ? result.stats.fileSize : entry.bytes;
             // Re-apply persisted sidecar data to element properties
             if (entry.sidecar) {
               var sc = (entry.sidecar.ifcmeta && entry.sidecar.ifcmeta.elements) || null;
@@ -26642,7 +26713,14 @@ function startApp() {
               if (entry.meta._versionDiff) _restoredModel._versionDiff = entry.meta._versionDiff;
             }
             d({t:A.ADD_MODEL, v:_restoredModel});
-          }).catch(function(e){ console.warn('Failed to restore '+entry.name+':', e); })
+          }).catch(function(e){
+            console.warn('Failed to restore '+entry.name+':', e);
+            // on the user's disk, unreadable without a click: list it with Restore
+            if (e && e.ccDisk) {
+              d({t:A.PARK_MODEL, id:entry.id, at:Date.now(), model:{id:entry.id, name:entry.name.replace(/\.ifc$/i,''), _version:entry.meta && entry.meta._version, _versionDiff:entry.meta && entry.meta._versionDiff}});
+              if (window._ccToast) window._ccToast(_cc_t('toast.diskRestore','“{name}” is on your computer: {why}. Click Restore in the model list.',{name:entry.name, why:e.message}), 'long');
+            }
+          })
             .then(function(){
               // Warm-up: wait for React to commit the new model into the
               // scene, then ask Three.js to upload geometries / compile
@@ -29197,11 +29275,9 @@ function startApp() {
               _autoRr.props.push(new Promise(function(res) { job.afterProps(res); }));
               consoleElementProfile(baseName, (result.stats&&result.stats.loadType)||'IFC', result.elements);
               var _verMeta = existing ? {_version:(existing._version||1)+1, _versionDiff:versionDiff} : {_version:1};
-              // `buf` is detached (transferred to the worker) by this point —
-              // reacquire fresh bytes from the File for IndexedDB persistence
-              // rather than storing an empty detached buffer.
-              var _persistDone = f.arrayBuffer().then(function(persistBuf) {
-                return idbSaveFile(modelId, f.name, persistBuf, s.activeProject||'default', null, _verMeta);
+              // the File, never `buf` (detached: transferred to the worker)
+              var _persistDone = _ccFileSource(f).then(function(src) {
+                return idbSaveFile(modelId, f.name, src, s.activeProject||'default', null, _verMeta);
               });
               if (existing) job.afterProps(function() {
                 _persistDone.then(function() { if (_vdRefined) return idbUpdateFileMeta(modelId, {_versionDiff:_vdRefined}); }).catch(function(){});
@@ -29351,7 +29427,7 @@ function startApp() {
     function onDrop(e) {
       e.preventDefault(); e.stopPropagation();
       dragCounter.current = 0; setDragging(false);
-      var files = Array.prototype.slice.call(e.dataTransfer.files||[]);
+      var files = _ccDroppedFiles(e.dataTransfer);
       if (!files.length) return;
       // BCF files (.bcf/.bcfzip) are a different import path entirely — the
       // model-load pipeline below doesn't understand them and used to
@@ -29419,7 +29495,7 @@ function startApp() {
         ${!props.embedded && html`<span style=${S_SECTION_LABEL}>
           ${_cc_t('panel.models.title','Models')}${s.models.length>0?html` <span style=${{fontWeight:'var(--weight-regular)',color:'var(--text-muted)',fontFamily:'var(--font-mono)',letterSpacing:0}}>${s.models.length}</span>`:''}
         </span>`}
-        <button onClick=${function(){setErr('');fileRef.current&&fileRef.current.click();}} disabled=${loading}
+        <button onClick=${function(){setErr('');_ccPickFiles(fileRef.current, maybeScopeThenProcess);}} disabled=${loading}
           style=${{...S_BTN_PRIMARY_SM,display:'inline-flex',alignItems:'center',gap:'var(--space-1)',cursor:loading?'wait':'pointer',flexShrink:0}}>
           ${loading
             ? html`<svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>`
@@ -29447,7 +29523,7 @@ function startApp() {
           ${(s.parkedModels||[]).map(function(pm){return html`<div key=${pm.id} style=${{display:'flex',alignItems:'center',gap:'var(--space-1)',padding:'var(--space-1) var(--space-2)',background:'var(--bg-secondary)',border:'1px dashed var(--border)',borderRadius:'var(--radius-md)',marginBottom:'var(--space-1)',opacity:.85}}>
             <span style=${{width:10,height:10,borderRadius:'50%',background:pm.color,flexShrink:0,opacity:.6}}></span>
             <span style=${{color:'var(--text-secondary)',fontSize:'var(--text-sm)',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}} title=${pm.name}>${pm.name}</span>
-            <span style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)',flexShrink:0}}>${_cc_t('sidebar.elCount','{n} el',{n:window._ccNumFmt(pm.elementCount||0)})}</span>
+            <span style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)',flexShrink:0}}>${pm.elementCount ? _cc_t('sidebar.elCount','{n} el',{n:window._ccNumFmt(pm.elementCount)}) : ''}</span>
             <button onClick=${function(){if(window._ccRestoreParkedModel)window._ccRestoreParkedModel(pm.id);}}
               title=${_cc_t('sidebar.reloadModel','Reload this model')} style=${{...S_BTN,padding:'2px var(--space-2)',fontSize:'var(--text-2xs)',background:'var(--accent-bg)',color:'var(--accent)',border:'none',borderRadius:'var(--radius-sm)',cursor:'pointer',flexShrink:0}}>${_cc_t('sidebar.restore','Restore')}</button>
             <button onClick=${function(){if(!confirm(_cc_t('sidebar.confirmRemoveParked','Remove parked model "{name}" and delete its cached geometry?',{name:pm.name})))return;d({t:A.UNPARK_MODEL,id:pm.id});idbDeleteFile(pm.id);idbDeleteGeoCache(pm.id);}}
@@ -42417,6 +42493,20 @@ function startApp() {
           </select>
         </div>
 
+        <div style=${TROW}>
+          <div>
+            <div style=${TLBL}>${_cc_t('settings.bigFiles','Big IFC files (over 200 MB)')}</div>
+            <div style=${TSUB}>${_ccCanReadFromDisk() ? _cc_t('settings.bigFilesSub','Read from disk: no copy in the browser. Leave the file in its place; the browser may ask permission again next time.')
+              : _cc_t('settings.bigFilesNudge','This browser keeps a copy. Open ClashControl in Chrome or Edge on a computer to read big files from disk without a copy.')}</div>
+          </div>
+          ${_ccCanReadFromDisk() && html`<select value=${p.bigFiles||'disk'} aria-label=${_cc_t('settings.bigFiles','Big IFC files (over 200 MB)')}
+            onChange=${function(e){d({t:A.UPD_PREFS,u:{bigFiles:e.target.value}})}}
+            style=${{background:'var(--bg-tertiary)',color:'var(--text-primary)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',padding:'var(--space-1) var(--space-2)',fontSize:'var(--text-sm)'}}>
+            <option value="disk">${_cc_t('settings.bigFilesDisk','Read from disk')}</option>
+            <option value="copy">${_cc_t('settings.bigFilesCopy','Keep a copy')}</option>
+          </select>`}
+        </div>
+
         <div style=${SEC}>${_cc_t('settings.detection','Detection')}</div>
         <div style=${TROW}>
           <div>
@@ -50310,7 +50400,7 @@ function startApp() {
       }
       function onDrop(e){
         enterCount = 0; setDragging(false);
-        var allFiles = Array.from(e.dataTransfer.files||[]);
+        var allFiles = _ccDroppedFiles(e.dataTransfer);
         var modelFiles = allFiles.filter(function(f){return /\.(ifc|glb)$/i.test(f.name);});
         var pcFiles = allFiles.filter(function(f){return /\.(ply|pcd|xyz|pts|ptx|las|laz)$/i.test(f.name);});
         if ((modelFiles.length || pcFiles.length)) e.preventDefault();
@@ -50430,7 +50520,7 @@ function startApp() {
       onDragLeave=${function(e){ if(e.target===e.currentTarget) setDragging(false); }}
       onDrop=${function(e){
         e.preventDefault(); setDragging(false);
-        var files = Array.from(e.dataTransfer.files).filter(function(f){return /\.(ifc|glb)$/i.test(f.name);});
+        var files = _ccDroppedFiles(e.dataTransfer).filter(function(f){return /\.(ifc|glb)$/i.test(f.name);});
         if (files.length && window._ccLoadFiles) window._ccLoadFiles(files);
       }}
       style=${{
@@ -53396,7 +53486,7 @@ function startApp() {
     var _gFileRef = useRef(null);
     var _gFile2dRef = useRef(null);
     useEffect(function(){
-      window._ccOpenIFC = function(){_gFileRef.current&&_gFileRef.current.click();};
+      window._ccOpenIFC = function(){_ccPickFiles(_gFileRef.current, function(fs){window._ccLoadFiles&&window._ccLoadFiles(fs);});};
       window._ccOpen2D  = function(){_gFile2dRef.current&&_gFile2dRef.current.click();};
       return function(){window._ccOpenIFC=null;window._ccOpen2D=null;};
     },[]);
@@ -53459,7 +53549,7 @@ function startApp() {
       try {
         for await (var entry of _watchDirHandle.values()) {
           if (entry.kind !== 'file' || !_WATCH_EXTS.test(entry.name)) continue;
-          var f = await entry.getFile();
+          var f = await entry.getFile(); f._ccHandle = entry;
           var snap = _watchSnapshot[entry.name];
           if (!snap || snap.size !== f.size || snap.lastModified !== f.lastModified) {
             _watchSnapshot[entry.name] = { size: f.size, lastModified: f.lastModified };
@@ -53494,7 +53584,7 @@ function startApp() {
       var files = [];
       for await (var entry of dirHandle.values()) {
         if (entry.kind !== 'file' || !_WATCH_EXTS.test(entry.name)) continue;
-        var f = await entry.getFile();
+        var f = await entry.getFile(); f._ccHandle = entry;
         _watchSnapshot[entry.name] = { size: f.size, lastModified: f.lastModified };
         files.push(f);
       }

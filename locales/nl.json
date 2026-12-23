@@ -2839,7 +2839,18 @@
     "ai.landing": "Koppel je eigen AI…",
     "ai.landingSub": "Claude · ChatGPT · lokaal model",
     "settings.ai.section": "Jouw AI",
-    "ai.greeting": "Wat wil je weten of doen? Ik kan alles in ClashControl gebruiken."
+    "ai.greeting": "Wat wil je weten of doen? Ik kan alles in ClashControl gebruiken.",
+    "toast.diskNudge": "Deze browser bewaart van elk groot bestand een kopie. Chrome of Edge op een computer leest ze van hun eigen plek, zonder kopie.",
+    "toast.diskKept": "“{name}” wordt gelezen van de plek op je computer, zonder kopie. Laat het daar staan.",
+    "toast.diskChanged": "“{name}” is gewijzigd op je computer. Dit is de nieuwste versie.",
+    "toast.diskRestore": "“{name}” staat op je computer: {why}. Klik op Terugzetten in de modellenlijst.",
+    "disk.needsPermission": "de browser heeft je toestemming nodig om dit bestand te lezen",
+    "disk.moved": "het bestand staat niet meer op de oude plek; voeg het opnieuw toe",
+    "settings.bigFiles": "Grote IFC-bestanden (meer dan 200 MB)",
+    "settings.bigFilesSub": "Van schijf lezen: geen kopie in de browser. Laat het bestand op zijn plek staan; de browser kan de volgende keer opnieuw om toestemming vragen.",
+    "settings.bigFilesNudge": "Deze browser bewaart een kopie. Open ClashControl in Chrome of Edge op een computer om grote bestanden zonder kopie van schijf te lezen.",
+    "settings.bigFilesDisk": "Van schijf lezen",
+    "settings.bigFilesCopy": "Een kopie bewaren"
   },
   "disciplineHints": {
     "disciplines": {
