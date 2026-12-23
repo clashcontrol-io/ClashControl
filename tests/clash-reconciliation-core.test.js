@@ -243,3 +243,20 @@ test('an AI-authored severity (_sevSource:"ai") survives a re-run and overrides 
   assert.equal(out.aiReason, 'AI says fine');
   assert.equal(out._sevSource, 'ai');
 });
+
+test('an export with all new GlobalIds keeps status, number and denials', () => {
+  const mk = (tag) => [0, 1, 2, 3].map((i) => clash(tag + i, tag + 'a' + i, tag + 'b' + i, [i, 0.2501, 0], { elemAType: 'IfcDuctSegment', elemBType: 'IfcWall' }));
+  const old = core.mergeDetectionResults(mk('v1'), [], deps()).clashes;
+  old[0].status = 'resolved'; old[1].assignee = 'x'; old[2].status = 'denied';
+  const mem = core.updateDeniedMemory({}, old.map((c) => ({ ...c, status: 'open' })), old, deps());
+  const d = deps({ isDeniedClash: core.makeDeniedMatcher(mem, identity.computeClashPair) });
+  // a new clash of the same types somewhere else, and one at an old place but of other types
+  const next = [...mk('v2'), clash('n', 'n1', 'n2', [9, 0, 0], { elemAType: 'IfcDuctSegment', elemBType: 'IfcWall' }), clash('o', 'o1', 'o2', [3, 0.2501, 0], { elemAType: 'IfcPipeSegment', elemBType: 'IfcWall' })];
+  const out = core.mergeDetectionResults(next, old, d);
+  assert.equal(out.deltaSummary.newCount, 2); assert.equal(out.deltaSummary.persisting, 3); assert.equal(out.deltaSummary.autoResolved, 0);
+  const by = (i) => out.clashes.find((c) => c.point[0] === i && c.elemAType === 'IfcDuctSegment');
+  assert.equal(by(0).status, 'resolved'); assert.equal(by(1).assignee, 'x'); assert.equal(by(2), undefined); assert.equal(by(3).number, 4);
+  // while the denied pair itself is still there, a copy next to it is a new clash
+  const copy = clash('c', 'c1', 'c2', [2, 0.2501, 0], { elemAType: 'IfcDuctSegment', elemBType: 'IfcWall' });
+  assert.equal(core.mergeDetectionResults([...mk('v1'), copy], old, d).deltaSummary.newCount, 1);
+});
