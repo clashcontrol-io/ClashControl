@@ -124,6 +124,7 @@
       if (why) why.si = true;
       if (w === 'count') return 1;
       if (!names) return null;
+      if (w === 'width' && /^ifc(door|window)$/i.test(typeOf(p))) names = ['width'];
       if (w === 'width' && p.overallWidth) return p.overallWidth;
       if (w === 'height' && p.overallHeight) return p.overallHeight;
       var byLow = {}; for (k in q) byLow[lower(k)] = k;
@@ -318,7 +319,9 @@
       if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) { big.push(it); return; }
       for (var x = x0; x <= x1; x++) for (var z = z0; z <= z1; z++) { var k = x + ',' + z, l = cells.get(k); if (l) l.push(it); else cells.set(k, [it]); }
     });
-    return function near(/** @type {number[]} */ q) {
+    near.all = items;
+    return near;
+    function near(/** @type {number[]} */ q) {
       var out = new Set();
       function add(/** @type {any} */ it) { var b = it.b; if (b[0] <= q[3] && b[3] >= q[0] && b[1] <= q[4] && b[4] >= q[1] && b[2] <= q[5] && b[5] >= q[2]) out.add(it); }
       var x0 = Math.floor(q[0] / C), x1 = Math.floor(q[3] / C), z0 = Math.floor(q[2] / C), z1 = Math.floor(q[5] / C);
@@ -326,7 +329,7 @@
       else for (var x = x0; x <= x1; x++) for (var z = z0; z <= z1; z++) (cells.get(x + ',' + z) || []).forEach(add);
       big.forEach(add);
       return Array.from(out);
-    };
+    }
   }
   /** @param {number[]} b @param {number} d */
   function pad(b, d) { return [b[0] - d, b[1] - d, b[2] - d, b[3] + d, b[4] + d, b[5] + d]; }
@@ -392,7 +395,11 @@
     for (i = 0; i < n; i += 3) for (k = 0; k < 3; k++) { var x = t[i] * ax3[k][0] + t[i + 1] * ax3[k][1] + t[i + 2] * ax3[k][2]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
     var len = hi[0] - lo[0], across = hi[1] - lo[1], thick = hi[2] - lo[2], H = it.b[4] - it.b[1], area = /** @type {number|null} */ (null), V = closed ? Math.abs(vol) / 6 : null;
     var out = { volume: V, area: area, height: H, length: /** @type {number|null} */ (wall ? len : Math.max(len, across)), width: /** @type {number|null} */ (thick), n: [nx, ny, nz], thick: thick };
-    if (/^ifc(door|window)$/i.test(type)) area = len * H;
+    if (/^ifc(door|window)$/i.test(type)) {
+      // of a bare frame most surface looks sideways, into the opening
+      if (thick > len) { var turn = len; len = thick; out.thick = turn; out.n = [-nz, 0, nx]; }
+      area = len * H; out.length = out.width = len; // as seen from the front, not its thickness
+    }
     else if (V && /^ifcspace$/i.test(type)) area = floor;
     else if (V && ny === best[2] && V >= .95 * thick * best[0] / 2 && V <= 1.02 * thick * best[0] / 2) { if (wall || plan || thick <= Math.min(len, across) / 2) area = best[0] / 2; }
     else if (V && plan) area = ny > .99 ? floor : flat; // level: seen from above; sloping: the slope itself
@@ -457,21 +464,21 @@
     for (var i = 0; i < c.length; i += 2) if (p[1] >= c[i] && p[1] <= c[i + 1]) return true;
     return false;
   }
-  // Points to look at for "which room": the middle, and for a door or window
-  // a step to both sides of the wall it sits in.
-  function probes(ctx, it) {
-    var b = it.b, m = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2], g;
-    if (!/^ifc(door|window)/i.test((it.el.props || {}).ifcType || '') || !(g = measure(ctx, it))) return [m];
-    var l = Math.sqrt(g.n[0] * g.n[0] + g.n[2] * g.n[2]) || 1, d = g.thick / 2 + .35;
-    // a low probe as well: room volumes may stop under a high window
-    return [m, [m[0] + g.n[0] / l * d, m[1], m[2] + g.n[2] / l * d], [m[0] - g.n[0] / l * d, m[1], m[2] - g.n[2] / l * d]];
-  }
+  // Rooms an element is in: at its middle, and for a door or window the first
+  // room on both sides of the wall it sits in (a cupboard may be 30 cm deep, a
+  // wall half a metre thick).
   function roomsAt(ctx, it) {
     if (it.rooms) return it.rooms;
     if (!ctx.rooms) ctx.rooms = index(ctx.items.filter(isRoom));
     if (!it.b || isRoom(it)) return (it.rooms = []);
-    var near = ctx.rooms(pad(it.b, .6)), out = /** @type {any[]} */ ([]);
-    probes(ctx, it).forEach(function(p) { near.forEach(function(/** @type {any} */ r) { if (out.indexOf(r) < 0 && contains(ctx, r, p)) out.push(r); }); });
+    var near = ctx.rooms(pad(it.b, 1)), out = /** @type {any[]} */ ([]), b = it.b, m = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
+    function look(/** @type {number} */ dx, /** @type {number} */ dz) { var hit = false; near.forEach(function(/** @type {any} */ r) { if (contains(ctx, r, [m[0] + dx, m[1], m[2] + dz])) { hit = true; if (out.indexOf(r) < 0) out.push(r); } }); return hit; }
+    look(0, 0);
+    var g = near.length && /^ifc(door|window)$/i.test(typeOf(it.el.props)) ? measure(ctx, it) : null;
+    if (g) [1, -1].forEach(function(side) {
+      var l = Math.sqrt(g.n[0] * g.n[0] + g.n[2] * g.n[2]) || 1;
+      for (var d = g.thick / 2 + .1; d <= g.thick / 2 + .85; d += .15) if (look(side * g.n[0] / l * d, side * g.n[2] / l * d)) return;
+    });
     return (it.rooms = out);
   }
   function roomOf(ctx, it) { return isRoom(it) ? it : roomsAt(ctx, it)[0] || null; }
@@ -602,6 +609,368 @@
     if (p[Math.min(x, y) + ':' + Math.max(x, y)]) return true;
     var g = (a.el.props || {}).globalId, h = (b.el.props || {}).globalId;
     return !!(g && h && (p[g + ':' + h] || p[h + ':' + g]));
+  }
+
+  // Storeys of a model at their real height, low to high: [{name, y, e: level in
+  // the file}]. A file states storey levels from the building's own zero; when the
+  // site is placed at, say, 12 m above sea level the whole building stands higher.
+  function storeysOf(ctx, m) {
+    if (!ctx.storeys) ctx.storeys = new Map();
+    if (ctx.storeys.has(m)) return ctx.storeys.get(m);
+    var st = (ctx.env.storeys ? ctx.env.storeys(m) : []), off = /** @type {any} */ ({}), mid = function(/** @type {number[]} */ l) { l.sort(function(a, b) { return a - b; }); return l[l.length >> 1]; };
+    ctx.items.forEach(function(/** @type {any} */ it) {
+      if (it.m !== m || !it.b || !/^ifc(wall|column|door|space)$/i.test(typeOf(it.el.props))) return;
+      var s = st.find(function(/** @type {any} */ x) { return x.name === str(it.el.props.storey); });
+      if (s) (off[s.name] || (off[s.name] = [])).push(it.b[1] + ctx.origin[1] - s.y);
+    });
+    var l = Object.keys(off).map(function(k) { return mid(off[k]); }), by = l.length ? mid(l) : 0;
+    // one storey that is a little off is a fault to find, not a higher building
+    if (Math.abs(by) < 1 || (l.length < 2 && Math.abs(by) < 6) || l.filter(function(x) { return Math.abs(x - by) < .75; }).length * 2 <= l.length) by = 0;
+    var out = st.map(function(/** @type {any} */ s) { return { name: s.name, y: s.y + by - ctx.origin[1], e: s.y }; }).sort(function(/** @type {any} */ a, /** @type {any} */ b) { return a.y - b.y; });
+    ctx.storeys.set(m, out);
+    return out;
+  }
+
+  // ── Escape routes ────────────────────────────────────────────────
+  // People walk inside the exact outlines of the rooms (IfcSpace), from room to
+  // room through doors, openings without a door and places where two rooms touch
+  // with nothing standing between them, and over stairs and ramps. One graph of
+  // points (door sides, treads, inner corners of rooms), one Dijkstra from the
+  // exits. Furniture is ignored. In doubt a way is NOT there, so a result is
+  // rather a false alarm than a route that does not exist.
+  var STANDS = /^ifc(wall|curtainwall|column|plate|window|door|member|railing|buildingelementproxy)$/i;
+
+  // The outline of a shape at height y: [[x0, z0, x1, z1]], straight parts in one piece.
+  function outline(ctx, it, y) {
+    var t = trisOf(ctx, it), at = new Map(), segs = /** @type {any[]} */ ([]), i, k;
+    y += 1.37e-4;
+    function key(/** @type {number} */ x, /** @type {number} */ z) { return Math.round(x * 1e3) + ',' + Math.round(z * 1e3); }
+    for (i = 0; i < t.length; i += 9) {
+      var p = /** @type {number[]} */ ([]);
+      for (k = 0; k < 9; k += 3) { var n = (k + 3) % 9, ya = t[i + k + 1], yb = t[i + n + 1]; if ((ya > y) !== (yb > y)) { var f = (y - ya) / (yb - ya); p.push(t[i + k] + f * (t[i + n] - t[i + k]), t[i + k + 2] + f * (t[i + n + 2] - t[i + k + 2])); } }
+      if (p.length === 4 && key(p[0], p[1]) !== key(p[2], p[3])) segs.push(p);
+    }
+    segs.forEach(function(s) { [key(s[0], s[1]), key(s[2], s[3])].forEach(function(q) { if (!at.has(q)) at.set(q, []); at.get(q).push(s); }); });
+    at.forEach(function(l, q) {
+      if (l.length !== 2 || l[0] === l[1]) return;
+      var a = l[0], b = l[1], ea = key(a[0], a[1]) === q ? 2 : 0, eb = key(b[0], b[1]) === q ? 2 : 0;
+      var ux = a[ea] - a[2 - ea], uz = a[ea + 1] - a[3 - ea], vx = b[eb] - b[2 - eb], vz = b[eb + 1] - b[3 - eb];
+      if (ux * vx + uz * vz >= 0 || Math.abs(ux * vz - uz * vx) > 2e-3 * Math.sqrt((ux * ux + uz * uz) * (vx * vx + vz * vz))) return;
+      a[2 - ea] = b[eb]; a[3 - ea] = b[eb + 1]; b.dead = true;
+      var far = at.get(key(b[eb], b[eb + 1])); far[far.indexOf(b)] = a;
+    });
+    return segs.filter(function(s) { return !s.dead; });
+  }
+  function inside(/** @type {any[]} */ segs, /** @type {number} */ x, /** @type {number} */ z) {
+    var odd = false; z += 3.1e-6;
+    for (var i = 0; i < segs.length; i++) { var s = segs[i]; if ((s[1] > z) !== (s[3] > z) && s[0] + (z - s[1]) / (s[3] - s[1]) * (s[2] - s[0]) > x) odd = !odd; }
+    return odd;
+  }
+  // Does a straight line cross the outline? Not where both sides are inside: two
+  // blocks of one room that touch.
+  function cuts(/** @type {any[]} */ segs, /** @type {number} */ ax, /** @type {number} */ az, /** @type {number} */ bx, /** @type {number} */ bz) {
+    var dx = bx - ax, dz = bz - az;
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i], ex = s[2] - s[0], ez = s[3] - s[1];
+      if ((dx * (s[1] - az) - dz * (s[0] - ax) > 0) !== (dx * (s[3] - az) - dz * (s[2] - ax) > 0) && (ex * (az - s[1]) - ez * (ax - s[0]) > 0) !== (ex * (bz - s[1]) - ez * (bx - s[0]) > 0)) {
+        var l = Math.sqrt(dx * dx + dz * dz), t = ((s[0] - ax) * ez - (s[1] - az) * ex) / (dx * ez - dz * ex), x = ax + t * dx, z = az + t * dz, m = .002 / l;
+        if (!inside(segs, x + m * dx, z + m * dz) || !inside(segs, x - m * dx, z - m * dz)) return true;
+      }
+    }
+    return false;
+  }
+  // Points 5 cm from the corners of an outline that a route can bend around (and,
+  // with every, from all other corners as well).
+  function corners(/** @type {any[]} */ segs, /** @type {boolean} */ every) {
+    var at = new Map(), out = /** @type {number[][]} */ ([]), smooth = /** @type {number[][]} */ ([]);
+    segs.forEach(function(s) { [[s[0], s[1], s[2], s[3]], [s[2], s[3], s[0], s[1]]].forEach(function(e) { var k = Math.round(e[0] * 1e3) + ',' + Math.round(e[1] * 1e3), l = Math.sqrt((e[2] - e[0]) * (e[2] - e[0]) + (e[3] - e[1]) * (e[3] - e[1])); if (!at.has(k)) at.set(k, [e[0], e[1], []]); at.get(k)[2].push([(e[2] - e[0]) / l, (e[3] - e[1]) / l]); }); });
+    at.forEach(function(v) {
+      var d = v[2], x, z, l;
+      if (d.length !== 2) { [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(function(q) { x = v[0] + q[0] * .035; z = v[1] + q[1] * .035; if (inside(segs, x, z)) out.push([x, z]); }); return; }
+      x = d[0][0] + d[1][0]; z = d[0][1] + d[1][1]; l = Math.sqrt(x * x + z * z);
+      if (l < .02) return; // (almost) straight
+      x /= l; z /= l;
+      if (inside(segs, v[0] + x * 1e-3, v[1] + z * 1e-3)) { if (every && inside(segs, v[0] + x * .05, v[1] + z * .05)) out.push([v[0] + x * .05, v[1] + z * .05]); return; }
+      var p = [v[0] - x * .05, v[1] - z * .05];
+      if (l < .75) { if (smooth.some(function(o) { return (o[0] - p[0]) * (o[0] - p[0]) + (o[1] - p[1]) * (o[1] - p[1]) < .05; })) return; smooth.push(p); } // round: one point per 22 cm
+      if (inside(segs, p[0], p[1])) out.push(p);
+    });
+    return out;
+  }
+  // First thing a straight line from p in direction d meets, up to max × d.
+  function meets(ctx, near, p, d, max) {
+    var q = max === Infinity ? 1e5 : max, e = [p[0] + d[0] * q, p[1] + d[1] * q, p[2] + d[2] * q];
+    return (max === Infinity ? near.all : near([Math.min(p[0], e[0]), Math.min(p[1], e[1]), Math.min(p[2], e[2]), Math.max(p[0], e[0]), Math.max(p[1], e[1]), Math.max(p[2], e[2])])).some(function(/** @type {any} */ o) {
+      var lo = 0, hi = max, k, b = o.b;
+      for (k = 0; k < 3; k++) { if (Math.abs(d[k]) < 1e-12) { if (p[k] < b[k] || p[k] > b[k + 3]) return false; continue; } var m = (b[k] - p[k]) / d[k], n = (b[k + 3] - p[k]) / d[k]; lo = Math.max(lo, Math.min(m, n)); hi = Math.min(hi, Math.max(m, n)); }
+      if (lo > hi) return false;
+      var t = trisOf(ctx, o);
+      for (var i = 0; i < t.length; i += 9) {
+        var e1x = t[i + 3] - t[i], e1y = t[i + 4] - t[i + 1], e1z = t[i + 5] - t[i + 2], e2x = t[i + 6] - t[i], e2y = t[i + 7] - t[i + 1], e2z = t[i + 8] - t[i + 2];
+        var hx = d[1] * e2z - d[2] * e2y, hy = d[2] * e2x - d[0] * e2z, hz = d[0] * e2y - d[1] * e2x, a = e1x * hx + e1y * hy + e1z * hz;
+        if (Math.abs(a) < 1e-12) continue;
+        var sx = p[0] - t[i], sy = p[1] - t[i + 1], sz = p[2] - t[i + 2], u = (sx * hx + sy * hy + sz * hz) / a, qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (d[0] * qx + d[1] * qy + d[2] * qz) / a, w = (e2x * qx + e2y * qy + e2z * qz) / a;
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6 && w > 1e-6 && w <= max) return true;
+      }
+      return false;
+    });
+  }
+  // Does anything stand between two points on the floor (feet, waist or head)?
+  function shut(ctx, near, a, b) { return [.3, 1, 1.8].some(function(h) { return meets(ctx, near, [a[0], a[1] + h, a[2]], [b[0] - a[0], b[1] - a[1], b[2] - a[2]], 1); }); }
+  // Can one look away from a point without meeting the building?
+  function outdoors(ctx, near, p) {
+    for (var k = 0; k < 16; k++) if (!meets(ctx, near, p, [Math.cos(k * Math.PI / 8 + .1), 0, Math.sin(k * Math.PI / 8 + .1)], Infinity)) return true;
+    return false;
+  }
+  // The line one walks over a stair or ramp, low to high, and where one can step
+  // off (both ends, landings, the ends of a slope): [x, y, z, off]. Tops too
+  // narrow to stand on (handrail, newel post, stringer) do not count.
+  function treads(ctx, it) {
+    var t = trisOf(ctx, it), sets = /** @type {any[]} */ ([]), out = /** @type {number[][]} */ ([]);
+    for (var i = 0; i < t.length; i += 9) {
+      var ux = t[i + 3] - t[i], uy = t[i + 4] - t[i + 1], uz = t[i + 5] - t[i + 2], vx = t[i + 6] - t[i], vy = t[i + 7] - t[i + 1], vz = t[i + 8] - t[i + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (!l || ny < .7 * l) continue;
+      nx /= l; ny /= l; nz /= l;
+      var o = sets.find(function(q) { return Math.abs(q.n[0] - nx) + Math.abs(q.n[1] - nz) < .02 && Math.abs(nx * (t[i] - q.p[0][0]) + ny * (t[i + 1] - q.p[0][1]) + nz * (t[i + 2] - q.p[0][2])) < .01; });
+      if (!o) sets.push(o = { a: 0, x: 0, y: 0, z: 0, n: [nx, nz], flat: ny > .9995, p: [] });
+      o.a += l / 2; o.x += l / 2 * (t[i] + t[i + 3] + t[i + 6]) / 3; o.y += l / 2 * (t[i + 1] + t[i + 4] + t[i + 7]) / 3; o.z += l / 2 * (t[i + 2] + t[i + 5] + t[i + 8]) / 3;
+      for (var m = 0; m < 9; m += 3) o.p.push([t[i + m], t[i + m + 1], t[i + m + 2]]);
+    }
+    sets.forEach(function(o) {
+      var c = [o.x / o.a, o.y / o.a, o.z / o.a], long = 0, d = o.n;
+      if (o.flat) {
+        o.p.forEach(function(/** @type {number[]} */ p) { long = Math.max(long, 2 * Math.hypot(p[0] - c[0], p[2] - c[2])); });
+        if (long >= .4 && o.a / long >= .12) out.push([c[0], c[1], c[2], o.a > .8 ? 1 : 0]);
+        return;
+      }
+      var L = Math.hypot(d[0], d[1]), lo = [Infinity, 0], hi = [-Infinity, 0], s0 = Infinity, s1 = -Infinity;
+      o.p.forEach(function(/** @type {number[]} */ p) { var u = (p[0] * d[0] + p[2] * d[1]) / L, s = (p[0] * -d[1] + p[2] * d[0]) / L; if (u < lo[0]) lo = [u, p[1]]; if (u > hi[0]) hi = [u, p[1]]; s0 = Math.min(s0, s); s1 = Math.max(s1, s); });
+      // a sloping plane as large as its outline, wide enough to walk on
+      if (s1 - s0 < .5 || hi[0] - lo[0] < .3 || o.a * Math.sqrt(1 - Math.min(1, L * L)) < .6 * (s1 - s0) * (hi[0] - lo[0])) return;
+      [lo, hi].forEach(function(e) { out.push([(e[0] * d[0] - (s0 + s1) / 2 * d[1]) / L, e[1], (e[0] * d[1] + (s0 + s1) / 2 * d[0]) / L, 1]); });
+    });
+    out.sort(function(a, b) { return a[1] - b[1]; });
+    // several pieces at one height are one tread
+    out = out.reduce(function(/** @type {any[]} */ l, p) { var q = l[l.length - 1]; if (q && p[1] - q[1] < .05 && Math.hypot(p[0] - q[0], p[2] - q[2]) < .5) q[3] = q[3] || p[3]; else l.push(p); return l; }, []);
+    if (out.length) out[0][3] = out[out.length - 1][3] = 1;
+    return out;
+  }
+
+  // Rooms as walking areas, joined to each other and to the exits. exits = the
+  // doors or rooms the user calls safe; null = doors to outside on ground level.
+  // width: a door that gives less is not a way.
+  /** @param {any} ctx @param {any[]|null} exits @param {number} width */
+  function* escape(ctx, exits, width) {
+    var i, j, kind = function(/** @type {RegExp} */ re) { return ctx.items.filter(function(/** @type {any} */ it) { return it.b && re.test(typeOf(it.el.props)); }); };
+    var solid = index(kind(STANDS)), slabs = index(kind(/^ifc(slab|covering|stair|stairflight|ramp|rampflight)$/i)), safe = new Set(exits || []), found = /** @type {any[]} */ ([]), all = /** @type {any[]} */ ([]), heap = /** @type {any[]} */ ([]);
+    function node(/** @type {number[]} */ p, /** @type {any} */ area) { var n = { p: p, area: area, d: Infinity, next: null, link: /** @type {any[]} */ ([]), done: false }; all.push(n); if (area) area.n.push(n); return n; }
+    function join(/** @type {any} */ a, /** @type {any} */ b) { var d = Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]); a.link.push([b, d]); b.link.push([a, d]); }
+    // rooms; a balcony or terrace drawn as a room is outdoors, a gross area that holds other rooms is not a room
+    var rooms = /** @type {any[]} */ ([]), spaces = ctx.items.filter(function(/** @type {any} */ it) { return isRoom(it) && it.b; }), near = index(spaces), open = new Set(), sum = new Set();
+    for (i = 0; i < spaces.length; i++) {
+      var sp = spaces[i], sb = sp.b;
+      if (/^external$/i.test(sp.el.props.predefinedType || '') || value(ctx, sp, 'IsExternal') === 'true' || value(ctx, sp, 'IsExternal') === true) { open.add(sp); continue; }
+      if (near(sb).filter(function(/** @type {any} */ o) { var b = o.b, c = [(b[0] + b[3]) / 2, b[1] + 1, (b[2] + b[5]) / 2]; return o !== sp && (b[3] - b[0]) * (b[5] - b[2]) < .9 * (sb[3] - sb[0]) * (sb[5] - sb[2]) && contains(ctx, o, c) && contains(ctx, sp, c); }).length > 1) { sum.add(sp); continue; }
+      var g = outline(ctx, sp, sb[1] + Math.min(1, (sb[4] - sb[1]) / 2));
+      if (!g.length) continue;
+      sp.areas = [{ r: sp, y: sb[1], segs: g, n: [], floors: null }];
+      rooms.push(sp);
+      if ((i & 63) === 63) yield;
+    }
+    var roomNear = index(rooms);
+    function roomAt(/** @type {number[]} */ p) { return roomNear([p[0], p[1], p[2], p[0], p[1], p[2]]).filter(function(/** @type {any} */ r) { return contains(ctx, r, p); }).sort(function(/** @type {any} */ a, /** @type {any} */ b) { return (a.b[3] - a.b[0]) * (a.b[5] - a.b[2]) - (b.b[3] - b.b[0]) * (b.b[5] - b.b[2]); })[0]; }
+    // the walking area of a room at height y: its floor, or a floor higher up in a tall room
+    function areaOf(/** @type {any} */ r, /** @type {number} */ y) {
+      if (y < r.b[1] + 1.2) return r.areas[0];
+      var a = r.areas.find(function(/** @type {any} */ x, /** @type {number} */ k) { return k && Math.abs(x.y - y) < .4; });
+      if (!a) {
+        var fl = slabs([r.b[0], y - .35, r.b[2], r.b[3], y + .15, r.b[5]]).filter(function(/** @type {any} */ o) { return o.b[4] >= y - .35 && o.b[4] <= y + .15; }).map(function(/** @type {any} */ o) { return outline(ctx, o, o.b[4] - Math.min(.02, (o.b[4] - o.b[1]) / 2)); });
+        a = { r: r, y: y, segs: outline(ctx, r, Math.min(y + 1, r.b[4] - .05)), n: [], floors: fl };
+        r.areas.push(a);
+      }
+      return a;
+    }
+    function stand(/** @type {any} */ a, /** @type {number} */ x, /** @type {number} */ z) { return inside(a.segs, x, z) && (!a.floors || a.floors.some(function(/** @type {any} */ f) { return inside(f, x, z); })); }
+    function see(/** @type {any} */ a, /** @type {number[]} */ p, /** @type {number[]} */ q) {
+      if (cuts(a.segs, p[0], p[2], q[0], q[2])) return false;
+      if (a.floors) for (var m = Math.ceil(Math.hypot(q[0] - p[0], q[2] - p[2]) / .2), c = 1; c < m; c++) if (!stand(a, p[0] + (q[0] - p[0]) * c / m, p[2] + (q[2] - p[2]) * c / m)) return false;
+      return true;
+    }
+    // straight on from p until one stands in the area, or null
+    function enter(/** @type {any} */ a, /** @type {number[]} */ p, /** @type {number} */ dx, /** @type {number} */ dz, /** @type {number} */ max) {
+      for (var s = 0; s <= max; s += .05) if (stand(a, p[0] + dx * s, p[2] + dz * s) && stand(a, p[0] + dx * (s + .05), p[2] + dz * (s + .05))) return [p[0] + dx * (s + .05), p[1], p[2] + dz * (s + .05)];
+      return null;
+    }
+    // to one side of a door or opening: the room there and the spot where one enters it
+    function side(/** @type {number[]} */ c, /** @type {number} */ low, /** @type {number} */ dx, /** @type {number} */ dz, /** @type {number} */ from) {
+      for (var s = from + .1; s <= from + .85; s += .15) {
+        var p = [c[0] + dx * s, c[1], c[2] + dz * s], r = roomAt(p);
+        if (!r) continue;
+        var a = areaOf(r, low), e = enter(a, [c[0], low, c[2]], dx, dz, s + .1);
+        return e ? { r: r, a: a, p: e } : null;
+      }
+      return null;
+    }
+    // doors
+    var doors = kind(/^ifcdoor$/i), outer = /** @type {any[]} */ ([]), ways = /** @type {any[]} */ ([]);
+    for (i = 0; i < doors.length; i++) {
+      var it = doors[i], gm = measure(ctx, it), wide = value(ctx, it, '#width'), mid = [(it.b[0] + it.b[3]) / 2, (it.b[1] + it.b[4]) / 2, (it.b[2] + it.b[5]) / 2];
+      if (!gm || it.b[4] - it.b[1] < 1.5 || (width && wide != null && wide < width - 1e-6)) continue;
+      var nl = Math.hypot(gm.n[0], gm.n[2]) || 1, ux = gm.n[0] / nl, uz = gm.n[2] / nl, two = [side(mid, it.b[1], ux, uz, gm.thick / 2), side(mid, it.b[1], -ux, -uz, gm.thick / 2)];
+      if (two[0] && two[1] && two[0].r === two[1].r) two[1] = null;
+      var dn = node([mid[0], it.b[1], mid[2]], null); dn.it = it; ways.push(dn);
+      dn.front = [1, -1].map(function(k) { return [mid[0] + k * ux * (gm.thick / 2 + .2), it.b[1], mid[2] + k * uz * (gm.thick / 2 + .2)]; });
+      two.forEach(function(e) { if (e) join(dn, node(e.p, e.a)); });
+      if (safe.has(it)) found.push(dn);
+      else if (!exits && !(two[0] && two[1]) && String(value(ctx, it, 'IsExternal')) !== 'false') {
+        var e = two[0] ? -1 : 1, free = [.4, 1].map(function(s) { return [mid[0] + e * ux * (gm.thick / 2 + s), it.b[1] + 1.2, mid[2] + e * uz * (gm.thick / 2 + s)]; });
+        if (free.some(function(p) { return outdoors(ctx, solid, p); })) { dn.r = (two[0] || two[1] || {}).r; outer.push(dn); }
+      }
+      if ((i & 7) === 7) yield;
+    }
+    // openings without a door: 15 numbers each (centre, three axes, half sizes)
+    var hosts = ctx.items.filter(function(/** @type {any} */ it) { return it.b && it.el.props && it.el.props.openings; }), fills = index(doors.concat(kind(/^ifcwindow$/i))), base = ctx.origin;
+    for (i = 0; i < hosts.length; i++) {
+      var op = hosts[i].el.props.openings;
+      for (j = 0; j + 15 <= op.length; j += 15) {
+        var c = [op[j] - base[0], op[j + 1] - base[1], op[j + 2] - base[2]], half = [0, 0, 0], k, thin = null, wideOp = 0;
+        for (k = 0; k < 3; k++) for (var q = 0; q < 3; q++) half[q] += Math.abs(op[j + 3 + k * 3 + q]) * op[j + 12 + k];
+        if (half[1] < .95 || fills([c[0] - .1, c[1] - .1, c[2] - .1, c[0] + .1, c[1] + .1, c[2] + .1]).length) continue;
+        for (k = 0; k < 3; k++) { if (Math.abs(op[j + 4 + k * 3]) > .7) continue; if (!thin || op[j + 12 + k] < thin[2]) { if (thin) wideOp = thin[2]; thin = [op[j + 3 + k * 3], op[j + 5 + k * 3], op[j + 12 + k]]; } else wideOp = op[j + 12 + k]; }
+        if (!thin || wideOp * 2 < Math.max(.5, width || 0)) continue;
+        var low = c[1] - half[1], s1 = side(c, low, thin[0], thin[1], Math.min(thin[2], .5)), s2 = side(c, low, -thin[0], -thin[1], Math.min(thin[2], .5));
+        if (!s1 || !s2 || s1.r === s2.r || low > Math.max(s1.a.y, s2.a.y) + .25) continue;
+        var on = node([c[0], Math.max(low, s1.a.y), c[2]], null); join(on, node(s1.p, s1.a)); join(on, node(s2.p, s2.a));
+      }
+      if ((i & 63) === 63) yield;
+    }
+    // rooms that touch with nothing standing between them
+    for (i = 0; i < rooms.length; i++) {
+      var A = rooms[i], ga = A.areas[0].segs;
+      A.order = i;
+      roomNear(pad(A.b, .05)).forEach(function(/** @type {any} */ B) {
+        if (B === A || B.order === undefined || B.order >= i || Math.abs(B.b[1] - A.b[1]) > .3) return;
+        var gb = B.areas[0].segs, y = Math.max(A.b[1], B.b[1]);
+        ga.forEach(function(e) {
+          var L = Math.hypot(e[2] - e[0], e[3] - e[1]), vx = (e[2] - e[0]) / L, vz = (e[3] - e[1]) / L;
+          if (L < .6) return;
+          gb.forEach(function(/** @type {any} */ h) {
+            if (Math.abs((h[0] - e[0]) * vz - (h[1] - e[1]) * vx) > .03 || Math.abs((h[2] - e[0]) * vz - (h[3] - e[1]) * vx) > .03) return;
+            var g0 = (h[0] - e[0]) * vx + (h[1] - e[1]) * vz, g1 = (h[2] - e[0]) * vx + (h[3] - e[1]) * vz, lo = Math.max(0, Math.min(g0, g1)) + .3, hi = Math.min(L, Math.max(g0, g1)) - .3, run = 0;
+            for (var s = lo; s <= hi + 1e-6; s += .3) {
+              var x = e[0] + vx * s, z = e[1] + vz * s, si = inside(ga, x - vz * .05, z + vx * .05) ? 1 : -1, a = [x - vz * .05 * si, y, z + vx * .05 * si], b = [x + vz * .05 * si, y, z - vx * .05 * si];
+              if (!inside(ga, a[0], a[2]) || !inside(gb, b[0], b[2]) || inside(ga, b[0], b[2]) || inside(gb, a[0], a[2]) || shut(ctx, solid, [x - vz * .3 * si, y, z + vx * .3 * si], [x + vz * .3 * si, y, z - vx * .3 * si])) { run = 0; continue; }
+              if (run++ % 3 && s + .3 <= hi + 1e-6) continue; // one place per metre is enough
+              join(node(a, A.areas[0]), node(b, B.areas[0]));
+            }
+          });
+        });
+      });
+      if ((i & 15) === 15) yield;
+    }
+    // stairs and ramps
+    var steps = kind(/^ifc(stair|stairflight|ramp|rampflight)$/i).concat(ctx.items.filter(function(/** @type {any} */ it) { return it.b && /^ifcslab$/i.test(typeOf(it.el.props)) && /landing/i.test((it.el.props || {}).predefinedType || ''); }));
+    var legs = steps.map(function(/** @type {any} */ it) { return treads(ctx, it).map(function(p) { return Object.assign(node(p.slice(0, 3), null), { off: p[3], it: it }); }); });
+    // the nearest place around a tread, with nothing in between
+    function offTo(/** @type {any} */ a, /** @type {number[]} */ p) {
+      var clear = function(/** @type {number[]} */ q) { return stand(a, q[0] + .03, q[2] + .02) && stand(a, q[0] - .03, q[2] - .02) && stand(a, q[0] + .02, q[2] - .03) && stand(a, q[0] - .02, q[2] + .03); }; // not on the line itself
+      if (clear(p)) return p;
+      for (var s = .1; s <= 1.2; s += .1) for (var k = 0; k < 16; k++) { var e = [p[0] + Math.cos(k * Math.PI / 8) * s, p[1], p[2] + Math.sin(k * Math.PI / 8) * s]; if (clear(e) && !shut(ctx, solid, p, e)) return e; }
+      return null;
+    }
+    for (i = 0; i < legs.length; i++) {
+      for (j = 1; j < legs[i].length; j++) join(legs[i][j - 1], legs[i][j]);
+      for (j = 0; j < i; j++) {
+        var gb = pad(steps[i].b, .3), ob = steps[j].b, best = null, nd = Infinity;
+        if (gb[0] > ob[3] || gb[3] < ob[0] || gb[1] > ob[4] || gb[4] < ob[1] || gb[2] > ob[5] || gb[5] < ob[2]) continue;
+        legs[i].forEach(function(/** @type {any} */ p) { legs[j].forEach(function(/** @type {any} */ o) { var h = Math.abs(p.p[1] - o.p[1]), d = Math.hypot(p.p[0] - o.p[0], p.p[2] - o.p[2]) + 3 * h; if (h <= .35 && d < nd && (p.off || o.off)) { nd = d; best = [p, o]; } }); });
+        if (best) join(best[0], best[1]);
+      }
+      legs[i].forEach(function(/** @type {any} */ n) {
+        if (!n.off) return;
+        var p = n.p, got = false;
+        roomNear([p[0] - 1.2, p[1] - .4, p[2] - 1.2, p[0] + 1.2, p[1] + .4, p[2] + 1.2]).forEach(function(/** @type {any} */ r) {
+          if (p[1] < r.b[1] - .4 || p[1] > r.b[4] - .5) return;
+          // half a metre up a tall room is still its floor; a tread halfway is not a floor
+          if (p[1] > r.b[1] + .4 && p[1] < r.b[1] + 1.2) return;
+          var a = areaOf(r, p[1]), e = offTo(a, p); if (e) { got = true; join(n, node(e, a)); }
+        });
+        // from the stair straight through a door (also a stair outside), and off it on ground level
+        ways.forEach(function(d) { if (Math.abs(d.p[1] - p[1]) <= .35 && Math.hypot(d.p[0] - p[0], d.p[2] - p[2]) <= 2.5 && d.front.some(function(/** @type {any} */ f) { return !shut(ctx, solid, f, p); })) join(n, d); });
+        if (!got && !exits && outdoors(ctx, solid, [p[0], p[1] + 1.2, p[2]])) outer.push(n);
+      });
+      yield;
+    }
+    // Which places outside are on the ground: that differs per building. Rooms
+    // that lie above or beside each other are one building. Its ground is the
+    // storey at level 0 (and every lower door to outside, of a basement);
+    // without such a storey the lowest rooms. Never a balcony: rather no exit.
+    if (!exits) {
+      var up = rooms.map(function(_, i) { return i; }), top = function(/** @type {number} */ i) { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, zero = /** @type {any} */ ({}), floor0 = /** @type {any} */ ({});
+      rooms.forEach(function(r, i) { roomNear([r.b[0] - .8, -Infinity, r.b[2] - .8, r.b[3] + .8, Infinity, r.b[5] + .8]).forEach(function(/** @type {any} */ o) { up[top(o.order)] = top(i); }); });
+      rooms.forEach(function(r, i) {
+        var h = top(i), z = storeysOf(ctx, r.m).find(function(/** @type {any} */ s) { return Math.abs(s.e) < .05; });
+        floor0[h] = Math.min(h in floor0 ? floor0[h] : Infinity, r.b[1]);
+        if (z && Math.abs(r.b[1] - z.y) < .75) zero[h] = z.y;
+      });
+      outer.forEach(function(n) {
+        var r = n.r || roomNear(pad([n.p[0], -Infinity, n.p[2], n.p[0], Infinity, n.p[2]], 20)).map(function(/** @type {any} */ o) { return [o, Math.max(0, o.b[0] - n.p[0], n.p[0] - o.b[3]) + Math.max(0, o.b[2] - n.p[2], n.p[2] - o.b[5])]; }).sort(function(/** @type {any} */ a, /** @type {any} */ b) { return a[1] - b[1]; }).map(function(/** @type {any} */ o) { return o[0]; })[0];
+        if (!r) return;
+        var h = top(r.order), y = h in zero ? zero[h] : floor0[h];
+        if (n.p[1] <= y + 1.2) found.push(n);
+      });
+    }
+    rooms.forEach(function(r) { if (safe.has(r)) r.areas.forEach(function(/** @type {any} */ a) { a.n.forEach(function(/** @type {any} */ n) { found.push(n); }); a.safe = true; }); });
+    yield;
+    // the points a route bends around
+    for (i = 0; i < rooms.length; i++) {
+      rooms[i].areas.forEach(function(/** @type {any} */ a) { 
+        var put = function(/** @type {number[]} */ p) { if (stand(a, p[0], p[1])) node([p[0], a.y, p[1]], a); };
+        corners(a.segs, false).forEach(put);
+        (a.floors || []).forEach(function(/** @type {any} */ g) { g.forEach(function(/** @type {number[]} */ e) { [.035, -.035].forEach(function(u) { put([e[0] + u, e[1] + u]); put([e[0] + u, e[1] - u]); }); }); });
+      });
+      if ((i & 63) === 63) yield;
+    }
+    // shortest way from everywhere to an exit
+    function push(/** @type {any} */ n, /** @type {number} */ d) { var i = heap.length; while (i) { var p = (i - 1) >> 1; if (heap[p][1] <= d) break; heap[i] = heap[p]; i = p; } heap[i] = [n, d]; }
+    function pop() { var t = heap[0], l = heap.pop(), i = 0, m = heap.length; if (m) { for (;;) { var j = 2 * i + 1; if (j >= m) break; if (j + 1 < m && heap[j + 1][1] < heap[j][1]) j++; if (heap[j][1] >= l[1]) break; heap[i] = heap[j]; i = j; } heap[i] = l; } return t[0]; }
+    function reach(/** @type {any} */ o, /** @type {any} */ from, /** @type {number} */ d) { o.d = d; o.next = from; push(o, d); }
+    found.forEach(function(n) { reach(n, null, 0); });
+    for (i = 0; heap.length; i++) {
+      var cur = pop(); if (cur.done) continue; cur.done = true;
+      cur.link.forEach(function(/** @type {any} */ l) { if (!l[0].done && cur.d + l[1] < l[0].d) reach(l[0], cur, cur.d + l[1]); });
+      if (cur.area) cur.area.n.forEach(function(/** @type {any} */ o) { if (o.done) return; var d = cur.d + Math.hypot(o.p[0] - cur.p[0], o.p[2] - cur.p[2]); if (d < o.d && see(cur.area, cur.p, o.p)) reach(o, cur, d); });
+      if ((i & 63) === 63) yield;
+    }
+    return { rooms: new Set(rooms), open: open, sum: sum, see: see, stand: stand, exits: Array.from(new Set(found.map(function(n) { return n.it || n.area.r; }))).filter(function(/** @type {any} */ a, i, l) { // a frame and its leaf are one exit
+      return isRoom(a) || !l.slice(0, i).some(function(/** @type {any} */ b) { return !isRoom(b) && Math.abs(a.b[0] + a.b[3] - b.b[0] - b.b[3]) + Math.abs(a.b[1] + a.b[4] - b.b[1] - b.b[4]) + Math.abs(a.b[2] + a.b[5] - b.b[2] - b.b[5]) < 1; });
+    }) };
+  }
+  // From the worst spot of a room to the exit: {d, path: [[x, y, z]]}; d = null
+  // when `part` m² of its floor has no way at all.
+  /** @param {any} ctx @param {any} net @param {any} rm */
+  function wayOut(ctx, net, rm) {
+    var worst = /** @type {any} */ (null), lost = 0, size = 0;
+    rm.areas.forEach(function(/** @type {any} */ a, /** @type {number} */ idx) {
+      if (a.safe) { worst = worst || { d: 0, p: null, n: null }; return; }
+      var l = a.n.filter(function(/** @type {any} */ n) { return n.d < Infinity; }).sort(function(/** @type {any} */ p, /** @type {any} */ q) { return p.d - q.d; }), b = rm.b, s = Math.min(1.5, Math.max(.2, Math.sqrt((b[3] - b[0]) * (b[5] - b[2]) / 400)));
+      function at(/** @type {number} */ x, /** @type {number} */ z) {
+        if (!net.stand(a, x, z)) return null;
+        var best = { d: Infinity, p: [x, a.y, z], n: /** @type {any} */ (null) };
+        for (var i = 0; i < l.length && l[i].d < best.d; i++) { var d = l[i].d + Math.hypot(l[i].p[0] - x, l[i].p[2] - z); if (d < best.d && net.see(a, best.p, l[i].p)) { best.d = d; best.n = l[i]; } }
+        return best;
+      }
+      var far = /** @type {any} */ (null), take = function(/** @type {any} */ q) { if (q && q.n && (!far || q.d > far.d)) far = q; };
+      for (var x = b[0] + s / 2; x < b[3]; x += s) for (var z = b[2] + s / 2; z < b[5]; z += s) { var q = at(x, z); if (!q) continue; if (!idx) size += s * s; if (!q.n) lost += s * s; take(q); }
+      corners(a.segs, true).forEach(function(p) { take(at(p[0], p[1])); });
+      if (far) for (var h = s / 2; h > .04; h /= 2) { var c = far.p; for (var u = -1; u <= 1; u++) for (var v = -1; v <= 1; v++) if (u || v) take(at(c[0] + u * h, c[2] + v * h)); }
+      if (far && (!worst || far.d > worst.d)) worst = far;
+    });
+    if (!worst || lost > Math.max(.5, .01 * size)) return { d: null, part: worst ? lost : 0, path: null };
+    var path = worst.p ? [worst.p] : [];
+    for (var n = worst.n; n; n = n.next) path.push(n.p);
+    return { d: worst.d, path: path };
   }
 
   // ── Rules ────────────────────────────────────────────────────────
@@ -757,18 +1126,31 @@
         else if (max != null && n > max) add('toomany', it, { val: n, lim: max });
       });
     },
+    // the longest walk from a room to an exit (on = rooms)
+    escape: function*(ctx, r, on, add) {
+      var net = yield* escape(ctx, r.to && r.to.length ? select(ctx, r.to) : null, +r.width || 0), max = +r.max;
+      ctx.exits = net.exits;
+      if (!net.exits.length) return;
+      for (var i = 0; i < on.length; i++) {
+        var it = on[i]; if (!isRoom(it) || net.open.has(it) || net.sum.has(it)) continue;
+        if (!net.rooms.has(it)) { ctx.skip.add(it); continue; }
+        var w = wayOut(ctx, net, it);
+        if (w.d == null) add('noexit', it, { val: w.part || undefined, lim: max, kind: 'a', sev: 'critical' });
+        else if (w.d > max + 1e-6) add('toofar', it, { val: w.d, lim: max, path: w.path, sev: byShare((w.d - max) / max) });
+        yield;
+      }
+    },
     // the element stands within the heights of the storey it is on
     storey: function*(ctx, r, on, add) {
-      var tol = r.tol == null ? .5 : +r.tol, memo = new Map();
+      var tol = r.tol == null ? .5 : +r.tol;
       for (var i = 0; i < on.length; i++) {
         var it = on[i], name = str((it.el.props || {}).storey);
         if (!name) { add('nostorey', it, {}); continue; }
         if (!it.b) { ctx.skip.add(it); continue; }
-        if (!memo.has(it.m)) memo.set(it.m, (ctx.env.storeys ? ctx.env.storeys(it.m) : []).slice().sort(function(/** @type {any} */ a, /** @type {any} */ b) { return a.y - b.y; }));
-        var st = memo.get(it.m), k = st.findIndex(function(/** @type {any} */ s) { return s.name === name; });
+        var st = storeysOf(ctx, it.m), k = st.findIndex(function(/** @type {any} */ s) { return s.name === name; });
         if (k < 0) continue;
-        var y = st[k].y - ctx.origin[1], next = Infinity;
-        for (var n = k + 1; n < st.length; n++) if (st[n].y > st[k].y + .5) { next = st[n].y - ctx.origin[1]; break; }
+        var y = st[k].y, next = Infinity;
+        for (var n = k + 1; n < st.length; n++) if (st[n].y > st[k].y + .5) { next = st[n].y; break; }
         var over = it.b[1] >= next - .01 ? it.b[1] - next : 0, under = it.b[4] <= y - tol ? y - it.b[4] : 0;
         if (over > 0 || under > 0 || it.b[1] >= next - .01) add(under ? 'below' : 'above', it, { val: under || over, lim: name, sev: 'major' });
         if ((i & 255) === 255) yield;
@@ -816,6 +1198,7 @@
     if (r.kind === 'value' && /^(gte|lte)$/.test(r.op) && num(r.val) == null) return 'number';
     if (/^(gap|reach|front|inside|holds)$/.test(r.kind) && !(r.to && r.to.length)) return 'to';
     if (r.kind === 'gap' && !(+r.min > 0)) return 'number';
+    if (r.kind === 'escape' && !(+r.max > 0)) return 'number';
     if (r.kind === 'front' && !(+r.depth > 0)) return 'number';
     if ((r.kind === 'inside' || r.kind === 'holds') && num(r.min) == null && num(r.max) == null) return 'number';
     if (r.kind === 'program' && !(r.rows && r.rows.length)) return 'rows';
@@ -834,11 +1217,11 @@
     var ctx = context(models, env), rules = (set.rules || []).filter(function(/** @type {any} */ r) { return !r.off; }), outcome = /** @type {any} */ ({});
     var out = { at: Date.now(), set: set.id, results: /** @type {any[]} */ ([]), rules: /** @type {any} */ ({}), cancelled: false }, t = now();
     for (var i = 0; i < rules.length; i++) {
-      var r = rules[i], bad = new Set(), seen = /** @type {any} */ ({}), rec = out.rules[r.id] = { checked: 0, found: 0, problem: problem(r), error: /** @type {any} */ (null), skipped: 0, other: /** @type {number|null} */ (null) };
+      var r = rules[i], bad = new Set(), seen = /** @type {any} */ ({}), rec = out.rules[r.id] = /** @type {any} */ ({ checked: 0, found: 0, problem: problem(r), error: null, skipped: 0, other: null });
       if (opt.onProgress) opt.onProgress(i, rules.length, r.name);
       if (r.cross && ctx.models.length < 2) rec.problem = 'models';
       if (rec.problem) continue;
-      var on = select(ctx, r.on && r.on.length ? r.on : /^(holds|program)$/.test(r.kind) ? [{ type: 'IfcSpace' }] : r.on), gate = r.after && r.after.rule && outcome[r.after.rule];
+      var on = select(ctx, r.on && r.on.length ? r.on : /^(holds|program|escape)$/.test(r.kind) ? [{ type: 'IfcSpace' }] : r.on), gate = r.after && r.after.rule && outcome[r.after.rule];
       if (r.after && r.after.rule) on = on.filter(function(/** @type {any} */ it) { return gate && gate.on.has(it) && gate.bad.has(it) === (r.after.which === 'bad'); });
       rec.checked = on.length;
       if (r.to && r.to.length) rec.other = select(ctx, r.to).length;
@@ -856,7 +1239,7 @@
           refs: all.map(function(it) { return { modelId: it.m.id, expressId: it.el.expressId }; }), g: all.map(gid),
           name: x.text && !first ? x.text : p.longName && isRoom(first) ? roomName(first) : p.name || (first ? '#' + first.el.expressId : ''), type: p.ifcType || '', storey: p.storey || '', model: first ? first.m.name : '',
           other: x.other ? { name: (x.other.el.props || {}).name || '', type: (x.other.el.props || {}).ifcType || '' } : null,
-          val: x.val === undefined ? null : x.val, lim: x.lim === undefined ? null : x.lim, kind: x.kind || (/^(gap|reach|front)$/.test(r.kind) || cat === 'above' || cat === 'below' ? 'l' : r.key ? keyKind(ctx, r.key) : null), unit: x.unit || '', text: x.text || '',
+          val: x.val === undefined ? null : x.val, lim: x.lim === undefined ? null : x.lim, kind: x.kind || (/^(gap|reach|front|escape)$/.test(r.kind) || cat === 'above' || cat === 'below' ? 'l' : r.key ? keyKind(ctx, r.key) : null), unit: x.unit || '', text: x.text || '', path: x.path ? x.path.map(function(/** @type {number[]} */ p) { return [p[0] + ctx.origin[0], p[1] + ctx.origin[1], p[2] + ctx.origin[2]]; }) : undefined,
           at: all.length > 6 ? '' : short(head + [cat, x.text || ''].concat(all.map(placeOf)).join('|'), head),
           pt: b ? [(b[0] + b[3]) / 2 + ctx.origin[0], (b[1] + b[4]) / 2 + ctx.origin[1], (b[2] + b[5]) / 2 + ctx.origin[2]] : null });
         rec.found++;
@@ -869,6 +1252,7 @@
         }
       } catch (e) { rec.error = String((e && /** @type {any} */ (e).message) || e); }
       rec.skipped = ctx.skip.size;
+      if (r.kind === 'escape' && !rec.error) { rec.other = ctx.exits.length; rec.exits = ctx.exits.map(function(/** @type {any} */ it) { return { expressId: it.el.expressId, modelId: it.m.id }; }); } // 0 = no exit found, so nothing was judged
       outcome[r.id] = { on: new Set(on), bad: bad };
     }
     out.results.sort(function(a, b) { return SEV.indexOf(a.sev) - SEV.indexOf(b.sev); });
@@ -1142,6 +1526,8 @@
           { id: 'door', name: _i18n('check.rule.roomDoor', 'Every room has a door'), kind: 'holds', on: add('IfcSpace'), to: add('IfcDoor'), min: 1 },
           { id: 'overlap', name: _i18n('check.rule.roomOverlap', 'Rooms do not overlap'), kind: 'inside', on: add('IfcSpace'), to: add('IfcSpace'), max: 2 },
           { id: 'floor', name: _i18n('check.rule.roomFloor', 'Rooms have a floor below them'), kind: 'reach', on: add('IfcSpace'), to: add('IfcSlab;IfcCovering;IfcFooting'), dir: 'below', max: .3 }] },
+        { id: 'escape', name: _i18n('check.set.escape', 'Escape routes'), rules: [
+          { id: 'walk', name: _i18n('check.rule.walk', 'Outside within a 30 m walk'), kind: 'escape', on: add('IfcSpace'), max: 30 }] },
         { id: 'use', name: _i18n('check.set.use', 'Free space'), rules: [
           { id: 'door', name: _i18n('check.rule.doorFree', 'Doors: 1 m free on both sides'), kind: 'front', on: add('IfcDoor'), to: [{ mode: 'not', type: 'IfcDoor;IfcSpace;IfcSlab;IfcStair*;IfcRailing;IfcCovering;IfcOpening*' }], depth: 1 },
           { id: 'tray', name: _i18n('check.rule.tray', 'Cable trays: 400 mm free above'), kind: 'gap', on: add('IfcCableCarrier*'), to: [{ mode: 'not', type: 'IfcSpace;IfcCable*;IfcOpening*' }], dir: 'above', min: .4 }] },
@@ -1174,7 +1560,7 @@
 
   var api = {
     starters: starters, passes: passes,
-    context: context, select: select, value: value, keyKind: keyKind, same: same, num: num, inFilter: inFilter, classOf: classOf, measure: measure,
+    context: context, select: select, value: value, keyKind: keyKind, same: same, escape: escape, wayOut: wayOut, treads: treads, num: num, inFilter: inFilter, classOf: classOf, measure: measure,
     run: run, problem: problem, kinds: Object.keys(KINDS), severities: SEV, status: status, compare: compare,
     takeoff: takeoff, xlsx: xlsx, fillTemplate: fillTemplate, pasted: pasted, colName: colName
   };

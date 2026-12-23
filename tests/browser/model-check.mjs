@@ -118,6 +118,13 @@ const own = await page.evaluate(async () => {
 });
 check(own.f.join() === 'B1*2,B2*2,B3*2,SUM(B1:B3),B4+Other!B1' && !own.stale, 'formulas in an own Excel layout follow the inserted lines', own);
 
+// escape routes (this building has no door to outside, so its inner doors are the exits)
+await page.click('[data-cc-ck-seg=check]'); await page.click('[data-cc-ck-add=sets]'); await page.click('[data-cc-ck-starter=escape]');
+await page.evaluate(() => { const c = window._ccLatestState.checks, set = c.sets.find((x) => x.id === c.active); window._ccDispatch({ t: 'SET_CHECKS', v: { sets: c.sets.map((x) => x === set ? { ...set, rules: [{ ...set.rules[0], max: 1, to: [{ mode: 'add', type: 'IfcDoor' }] }] } : x) } }); });
+await run();
+const esc = await page.evaluate(() => { const r = window._ccLatestState.checkRun, l = r.results.filter((x) => x.path), x = l[0], len = x && x.path.reduce((s, p, i) => i ? s + Math.hypot(...p.map((v, k) => v - x.path[i - 1][k])) : 0, 0); return { rules: r.rules, n: l.length, val: x && x.val, len }; });
+check(esc.n > 0 && Math.abs(esc.len - esc.val) < .5 && await page.locator('[data-cc-ck-exits]').count() === 1, 'escape routes: rooms have a route as long as the distance shown', esc);
+
 // project file
 const back = await page.evaluate(() => {
   const s = window._ccLatestState, data = JSON.parse(JSON.stringify(window._ccProjectCodec.serializeProject(s, 'x', 'now'))), got = [];

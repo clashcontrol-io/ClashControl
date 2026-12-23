@@ -338,3 +338,146 @@ test('IfcDoorStandardCase is a door; a takeoff says how many have no value', () 
   const t = C.takeoff([model([a, b])], { on: type('IfcDoor'), cols: [{ key: '@type' }, { key: '#count', how: 'count' }, { key: '#width', how: 'sum' }] }, env());
   assert.equal(t.rows.length, 1); assert.deepEqual(t.rows[0].vals, ['IfcDoor', 2, .9]); assert.deepEqual(t.missing, [0, 0, 1]);
 });
+
+// Two storeys. Ground: hall (0-10 × 0-4) with a door to outside at x = 0; a room
+// behind it. First floor: a room above the hall with a balcony door. A straight
+// stair from z = 1 up along x.
+function house() {
+  const wall = (b) => el('IfcWall', b, { storey: b[1] ? 'First' : 'Ground' });
+  const hall = el('IfcSpace', [0, 0, 0, 10, 2.6, 4], { longName: 'Hall' }), room = el('IfcSpace', [0, 0, 4.1, 10, 2.6, 8], { longName: 'Room' });
+  const up = el('IfcSpace', [0, 3, 0, 10, 5.6, 4], { longName: 'Upstairs', storey: 'First' });
+  const out = el('IfcDoor', [-.1, 0, 1.5, 0, 2.1, 2.5]), inner = el('IfcDoor', [9, 0, 4, 9.9, 2.1, 4.1]), balcony = el('IfcDoor', [10, 3, 1.5, 10.1, 5.1, 2.4], { storey: 'First' });
+  const walls = [[-.1, 0, 0, 0, 2.6, 1.5], [-.1, 0, 2.5, 0, 2.6, 8], [0, 0, 4, 9, 2.6, 4.1], [9.9, 0, 4, 10, 2.6, 4.1], [-.1, 3, 0, 0, 5.6, 4], [10, 3, 0, 10.1, 5.6, 1.5], [10, 3, 2.4, 10.1, 5.6, 4]].map(wall);
+  const treads = Array.from({ length: 15 }, (_, i) => boxTris([2 + i * .3, i * .2, 1, 2.3 + i * .3, .2 + i * .2, 2])); // ends at x 6.5, 3 m up
+  const stair = shaped('IfcStair', treads.flatMap((t) => Array.from(t)));
+  return { hall, room, up, out, inner, balcony, stair, walls, all: [hall, room, up, out, inner, balcony, stair, ...walls] };
+}
+const escape = (h, rule = {}) => run(h.all || h, { kind: 'escape', max: .01, ...rule });
+const walk = (r, name) => r.results.find((x) => x.name.endsWith(name));
+
+test('escape: the walk bends through doors, and the farthest corner counts', async () => {
+  const h = house(), r = await escape(h);
+  assert.equal(r.rules.r.other, 1); // not the balcony door
+  // hall: from a far corner straight to the door
+  assert.ok(Math.abs(walk(r, 'Hall').val - Math.hypot(10, 2)) < .3, walk(r, 'Hall').val);
+  // room: corner (0, 8) → inner door (9.45, 4.05) → outside door (-.05, 2)
+  const want = Math.hypot(9.45, 3.95) + Math.hypot(9.5, 2.05), got = walk(r, 'Room');
+  assert.ok(Math.abs(got.val - want) < .4, got.val + ' / ' + want);
+  assert.ok(got.path.some((p) => Math.abs(p[0] - 9.45) < .1 && Math.abs(p[2] - 4.05) < .1), 'the route passes the inner door');
+  const len = got.path.reduce((s, p, i, l) => i ? s + Math.hypot(...p.map((v, k) => v - l[i - 1][k])) : 0, 0);
+  assert.ok(Math.abs(len - got.val) < .3, 'the drawn route is as long as the value: ' + len);
+  assert.deepEqual((await escape(h, { max: want + 1 })).results.map((x) => x.name.split(' ')[1]), ['Upstairs'].filter(() => walk(r, 'Upstairs').val > want + 1));
+});
+
+test('escape: down the stair, not off the balcony; no stair = no way out', async () => {
+  const h = house(), r = await escape(h), up = walk(r, 'Upstairs');
+  assert.equal(up.c, 'toofar');
+  // corner (0, 4) → top tread (6.35, 1.5) → bottom tread (2.15, 1.5), 2.8 m lower → door
+  const want = Math.hypot(6.35, 2.5) + Math.hypot(4.2, 2.8) + Math.hypot(2.2, .5);
+  assert.ok(Math.abs(up.val - want) < .8, up.val + ' / ' + want);
+  assert.ok(up.path.some((p) => p[1] > 1 && p[1] < 2), 'the route goes over the stair');
+  const no = await escape({ all: h.all.filter((e) => e !== h.stair) });
+  assert.equal(walk(no, 'Upstairs').c, 'noexit');
+});
+
+test('escape: chosen exits, narrow doors, openings and open edges, nothing to go to', async () => {
+  let h = house();
+  // the hall itself is safe: the room only has to reach its door
+  let r = await escape(h, { to: [{ mode: 'add', type: 'IfcSpace', key: '@longName', op: 'is', val: 'Hall' }] });
+  assert.ok(Math.abs(walk(r, 'Room').val - Math.hypot(9.45, 3.95)) < .3);
+  const c = C.context([model(h.all)], env()), inner = c.items.find((i) => i.el === h.inner);
+  assert.ok(Math.abs(C.value(c, inner, '#width') - .9) < 1e-3, 'the width of a door is not its thickness');
+  assert.equal(walk(await escape(h, { width: .95 }), 'Room').c, 'noexit'); // the inner door gives .9
+  // no door but an opening, 15 numbers: centre, three axes, half sizes
+  h = house(); h.all = h.all.filter((e) => e !== h.inner);
+  assert.equal(walk(await escape(h), 'Room').c, 'noexit');
+  h.walls[2].props.openings = [5, 1.05, 4.05, 1, 0, 0, 0, 1, 0, 0, 0, 1, .5, 1.05, .1];
+  assert.ok(Math.abs(walk(await escape(h), 'Room').val - (Math.hypot(5, 3.95) + Math.hypot(5, 2.05))) < .6);
+  // two rooms side by side without a wall
+  const a = el('IfcSpace', [0, 0, 0, 5, 2.6, 4], { longName: 'A' }), b = el('IfcSpace', [5, 0, 0, 10, 2.6, 4], { longName: 'B' }), d = el('IfcDoor', [-.1, 0, 1.5, 0, 2.1, 2.5]);
+  assert.ok(Math.abs(walk(await escape([a, b, d]), 'B').val - Math.hypot(10, 2)) < .4);
+  // no exits at all: says so, judges nothing
+  r = await escape([a, b]);
+  assert.equal(r.rules.r.other, 0); assert.equal(r.results.length, 0);
+});
+
+test('a building above sea level: storeys and ground level move with it', async () => {
+  const lift = (h) => { h.all.forEach((e) => { e._t = e._t.map((v, i) => i % 3 === 1 ? v + 12 : v); e.box.min.y += 12; e.box.max.y += 12; }); return h; };
+  const r = await run(lift(house()).all, { kind: 'storey' });
+  assert.equal(r.results.length, 0);
+  assert.equal(walk(await escape(lift(house())), 'Upstairs').c, 'toofar');
+  // one storey that hangs 3 m too high is still found
+  assert.equal((await run([el('IfcWall', [0, 3.2, 0, 4, 6, .2]), el('IfcColumn', [0, 3.2, 2, .3, 6, 2.3])], { kind: 'storey' })).results.length, 2);
+});
+
+// Cases an independent check of the first version got wrong. Every distance
+// can be worked out by hand.
+const W = (b, props) => el('IfcWall', b, props), D = (b, props) => el('IfcDoor', b, props), R = (n, b, props) => el('IfcSpace', b, { longName: n, ...props });
+const parts = (t, ...b) => shaped(t, b.flatMap((x) => Array.from(boxTris(x))));
+const walkIs = (r, name, want, tol, msg) => { const x = walk(r, name); assert.ok(x && Math.abs(x.val - want) < tol, (msg || name) + ': ' + JSON.stringify(x && [x.c, x.val]) + ' / ' + want); };
+const front = () => D([-.1, 0, .5, 0, 2.1, 1.5]);
+
+test('escape never goes through a wall, glass, a railing or the air', async () => {
+  // a store behind the wall next to the stair, without a door
+  let h = house(); h.stair._t = h.stair._t.map((v, i) => i % 3 === 2 ? v + 1.9 : v); h.stair.box.min.z += 1.9; h.stair.box.max.z += 1.9;
+  let r = await escape(h.all.concat(R('Store', [0, 3, 4.1, 10, 5.6, 8], { storey: 'First' }), W([0, 3, 4, 10, 5.6, 4.1], { storey: 'First' })));
+  assert.equal(walk(r, 'Store').c, 'noexit'); walkIs(r, 'Room', 20.1, .1);
+  // two rooms with something low, thin or beside the line between them
+  for (const between of [[W([4.95, 0, 0, 5.05, .95, 4])], [el('IfcCurtainWall', [5.03, 0, 0, 5.05, 2.6, 4])], [el('IfcRailing', [4.98, 0, 0, 5.02, 1, 4])], [W([4.9, 0, 0, 5, 2.6, 4])]]) {
+    r = await escape([R('A', [0, 0, 0, 5, 2.6, 4]), R('B', [5, 0, 0, 10, 2.6, 4]), front(), ...between]);
+    assert.equal(walk(r, 'B').c, 'noexit', between[0].props.ifcType);
+  }
+  // U-shaped room of 40 m around a wall of 10 cm, straight and turned
+  for (const deg of [0, 30]) {
+    const u = [[0, 0, 0, 40, 2.6, 4.95], [0, 0, 5.05, 40, 2.6, 10], [38, 0, 4.95, 40, 2.6, 5.05]], t = u.flatMap((b) => Array.from(boxTris(b, deg)));
+    const room = shaped('IfcSpace', t); room.props.longName = 'U';
+    walkIs(await escape([room, el('IfcDoor', [-.1, 0, 7, 0, 2.1, 8], {}, deg)]), 'U', 80, 1.5, 'turned ' + deg);
+  }
+  // an atrium: along the gallery, not over the void
+  const at = [R('Atrium', [0, 0, 0, 30, 5.6, 10]), R('East', [30.1, 3, 0, 34, 5.6, 10]), parts('IfcStair', ...Array.from({ length: 15 }, (_, i) => [1 + i * .3, i * .2, 0, 1.3 + i * .3, .2 + i * .2, 1])), front(), D([30, 3, 8.5, 30.1, 5.1, 9.5])];
+  assert.equal(walk(await escape(at), 'East').c, 'noexit');
+  r = await escape(at.concat(el('IfcSlab', [0, 2.8, 0, 30, 3, 1.2]), el('IfcSlab', [28.8, 2.8, 1.2, 30, 3, 10])));
+  assert.ok(walk(r, 'East').val > 42, 'over the gallery: ' + walk(r, 'East').val);
+});
+
+test('escape: which doors are exits', async () => {
+  // front door not recognised: rather no exit than the balcony
+  let h = house(); h.all = h.all.filter((e) => e !== h.out);
+  assert.equal((await escape(h)).rules.r.other, 0);
+  // levels above sea level, where the FIRST floor happens to be near 0
+  const polder = env({ storeys: () => [{ name: 'Ground', y: -2.9 }, { name: 'First', y: .1 }] });
+  h = house(); h.all.forEach((e) => { e._t = e._t.map((v, i) => i % 3 === 1 ? v - 2.9 : v); e.box.min.y -= 2.9; e.box.max.y -= 2.9; });
+  walkIs(await run(h.all, { kind: 'escape', max: .01 }, polder), 'Upstairs', 14.1, .2);
+  // a second building lower down the hill has its own ground
+  h = house(); const low = house().all; low.forEach((e) => { e._t = e._t.map((v, i) => v + [40, -4, 0][i % 3]); e.box.min.x += 40; e.box.max.x += 40; e.box.min.y -= 4; e.box.max.y -= 4; if (e.props.longName) e.props.longName += '2'; });
+  const r = await escape(h.all.concat(low));
+  walkIs(r, 'Upstairs', 14.1, .2); walkIs(r, 'Upstairs2', 14.1, .2); assert.equal(r.rules.r.other, 2); assert.equal(r.rules.r.exits.length, 2);
+  // stated as inside: not an exit
+  h = house(); h.out.props.psets = { Pset_DoorCommon: { IsExternal: 'false' } };
+  assert.equal((await escape(h)).rules.r.other, 0);
+  // a stair outside from the balcony door
+  h = house(); h.all = h.all.filter((e) => e !== h.stair).concat(parts('IfcStair', [10.1, 2.8, 1, 11.5, 3, 2.8], ...Array.from({ length: 15 }, (_, i) => [11.5 + i * .3, 2.8 - i * .2, 1.4, 11.8 + i * .3, 3 - i * .2, 2.5])));
+  walkIs(await escape(h), 'Upstairs', 16.8, .4);
+});
+
+test('escape: gross areas, separate parts, ramps, thick walls, long corridors', async () => {
+  let h = house(), gross = R('Gross', [-.1, 0, -.1, 10.1, 2.6, 8.1]);
+  walkIs(await escape([gross, ...h.all]), 'Room', 20.1, .1); walkIs(await escape([...h.all, gross]), 'Room', 20.1, .1);
+  const two = parts('IfcSpace', [0, 0, 0, 4, 2.6, 4], [10, 0, 0, 14, 2.6, 4]); two.props.longName = 'Two';
+  let x = walk(await escape([two, front()]), 'Two'); assert.equal(x.c, 'noexit'); assert.ok(Math.abs(x.val - 16) < 1);
+  const ramp = parts('IfcRamp', [4, -.2, 1, 16, 0, 2.2]); ramp._t = ramp._t.map((v, i, a) => i % 3 === 1 ? v + (a[i - 1] - 4) / 12 : v); ramp.box.max.y = 1;
+  walkIs(await escape([R('G', [0, 0, 0, 4, 2.6, 3]), R('H', [16, 1, 0, 20, 3.6, 3]), ramp, front()]), 'H', 20.4, .3);
+  walkIs(await escape([R('A', [0, 0, 0, 5, 2.6, 4]), R('B', [5.5, 0, 0, 10, 2.6, 4]), front(), W([5, 0, 0, 5.5, 2.6, 2]), W([5, 0, 3, 5.5, 2.6, 4]), D([5, 0, 2, 5.04, 2.1, 3])]), 'B', 10.7, .2);
+  const long = [R('Corridor', [0, 0, 0, 100, 2.6, 2]), front()];
+  for (let i = 0; i < 40; i++) long.push(R('R' + i, [i * 2.5, 0, 2.1, i * 2.5 + 2.4, 2.6, 7]), D([i * 2.5 + 1, 0, 2, i * 2.5 + 1.9, 2.1, 2.1]), W([i * 2.5 + 1.9, 0, 2, i * 2.5 + 3.5, 2.6, 2.1]));
+  const t = Date.now(), r = await escape(long);
+  walkIs(r, 'Corridor', 100, .2); walkIs(r, 'R39', 104, 1); assert.ok(Date.now() - t < 3000, 'took ' + (Date.now() - t) + ' ms');
+});
+
+test('rooms: a shallow cupboard and a thick wall have their door; a bare frame is as wide as its opening', async () => {
+  const room = R('Room', [0, 0, 0, 5, 2.6, 4]), cup = R('Cupboard', [5.1, 0, 1, 5.44, 2.6, 2]), behind = R('Behind', [5.5, 0, 0, 9, 2.6, 4]), far = R('Far', [9.5, 0, 0, 12, 2.6, 4]);
+  const els = [room, cup, behind, far, D([5, 0, 1.1, 5.1, 2.1, 1.9]), D([9, 0, 1, 9.05, 2.1, 1.9])];
+  assert.equal((await run(els, { kind: 'holds', on: type('IfcSpace'), to: type('IfcDoor'), min: 1 })).results.length, 0);
+  const frame = parts('IfcDoor', [0, 0, 0, .05, 2.6, .12], [1.75, 0, 0, 1.8, 2.6, .12], [.05, 2.55, 0, 1.75, 2.6, .12]), c = C.context([model([frame])], env());
+  assert.ok(Math.abs(C.value(c, c.items[0], '#width') - 1.8) < 1e-3);
+});

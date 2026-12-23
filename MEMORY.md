@@ -354,7 +354,7 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 
 ## Active Work
 
-- ~~2026-12-23: Model check, the weekly Solibri loop: rule sets, classes, takeoff, decisions that survive new GlobalIds (also for clashes), shared with the team, AI commands (INTERNALS §21.74). Not done: escape routes, `.cset` import.~~ (2026-12-23)
+- ~~2026-12-23: Model check, the weekly Solibri loop: rule sets, classes, takeoff, decisions that survive new GlobalIds (also for clashes), shared with the team, AI commands (INTERNALS §21.74). Escape routes included (`escape`); not done: `.cset` import, slides.~~ (2026-12-23)
 - ~~2026-12-23: one Rust clash core for browser, desktop and the installable engine, which stays (owner's decision; INTERNALS §21.72); big IFC files read from disk in Chrome / Edge, source files stored as files (§21.73); Revit GlobalId encoding fixed in ClashControlConnector (patch, needs push access there).~~ (2026-12-23)
 - ~~2026-12-23: own AI instead of the built-in assistant, ClashControl as an MCP server with one command registry, headless mode (branch `claude/elegant-cori-7mrtsq`). INTERNALS §21.71.~~ (2026-12-23)
 - ~~2026-12-23: penetration depth far too large on L / U / I shapes (branch `claude/elegant-cori-7mrtsq`), found while evaluating rust-anything and signed distance fields; checked on the Schependomlaan subcontractor models (CC BY 4.0, not in the repo). INTERNALS §21.65.~~ (2026-12-23)

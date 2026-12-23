@@ -241,7 +241,7 @@ test('selection / fly-to / temp hide use the mesh index, not a walk of every mod
   assert.match(find, /_ccMeshesByEid\(S\.mg, expressId\)/);
   assert.doesNotMatch(find, /S\.mg\.traverse/);
   assert.match(find, /_ccProxyMeshFor\(expressId, modelId\)/, 'batched elements still resolve to their proxy');
-  const fly = between('      _flyToElements = function(targets, fallbackPt) {', '      window._highlightById = _highlightById;');
+  const fly = between('      _flyToElements = function(targets, fallbackPt, route) {', '      window._highlightById = _highlightById;');
   assert.doesNotMatch(fly, /S\.mg\.traverse/);
   assert.match(fly, /_ccMeshesByEid\(S\.mg, expressId\)/);
   const hide = between('      function _ccRestoreTempHide(snap) {', '      window._ccTempHide = function(targets) {');

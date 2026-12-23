@@ -19578,7 +19578,8 @@ function startApp() {
       // without a role (selection sets, multi-select, single elements) keeps
       // the discipline color, unchanged.
       var _PAIR_ROLE_COLOR = {A: 0xef4444, B: 0x22d3ee};
-      _highlightRefs = function(refs, alsoGhost) {
+      // route: optional [[x, y, z]] walked from the first point to the last, drawn with it
+      _highlightRefs = function(refs, alsoGhost, route) {
         if (!refs || !refs.length || !S.mg) return;
         _clearHighlightGroups();
         var combinedGrp = new THREE.Group();
@@ -19592,6 +19593,18 @@ function startApp() {
           var sub = _buildHighlightGroupForMesh(mesh, color);
           if (sub) combinedGrp.add(sub);
         });
+        if (route && route.length > 1) {
+          var rMat = new THREE.MeshBasicMaterial({color:S.gz.color('--measure'), depthTest:false, transparent:true, opacity:0.95});
+          var rPts = route.map(function(p) { return new THREE.Vector3(p[0], p[1] + 0.1, p[2]); }).filter(function(p, i, l) { return !i || p.distanceToSquared(l[i - 1]) > 1e-4; });
+          rPts.forEach(function(p, i) {
+            var last = !i || i === rPts.length - 1, dot = new THREE.Mesh(new THREE.SphereGeometry(last ? 0.18 : 0.05, 12, 8), rMat);
+            dot.position.copy(p); dot.renderOrder = 999; combinedGrp.add(dot);
+            if (!i) return;
+            var a = rPts[i - 1], tube = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, a.distanceTo(p), 8, 1, true), rMat);
+            tube.position.copy(a).add(p).multiplyScalar(0.5); tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p.clone().sub(a).normalize());
+            tube.renderOrder = 999; combinedGrp.add(tube);
+          });
+        }
         if (combinedGrp.children.length) {
           scene.add(combinedGrp);
           hlRef.current = combinedGrp;
@@ -20139,7 +20152,8 @@ function startApp() {
         } catch(_e){}
       };
 
-      _flyToElements = function(targets, fallbackPt) {
+      // route: optional [[x, y, z]] that must be in view too
+      _flyToElements = function(targets, fallbackPt, route) {
         if(!S.mg||!S.orbit) return;
         if(!targets||!targets.length){
           if(fallbackPt) _flyTo(fallbackPt);
@@ -20174,6 +20188,7 @@ function startApp() {
           }
         });
         hiddenMeshes.forEach(function(m){m.visible=false;});
+        if (foundAny && route) route.forEach(function(p) { combined.expandByPoint(new THREE.Vector3(p[0], p[1], p[2])); });
         if(!foundAny){
           if(fallbackPt) _flyTo(fallbackPt);
           return;
@@ -35727,6 +35742,7 @@ function startApp() {
       case 'overlap': return _cc_t('check.res.overlap','{v} overlaps, mostly with {other}',{v:v, other:o});
       case 'toofew': return (r.text ? r.text + ': ' : '') + _cc_t('check.res.toofew','{v} found, {lim} needed',{v:v, lim:lim});
       case 'toomany': return (r.text ? r.text + ': ' : '') + _cc_t('check.res.toomany','{v} found, at most {lim}',{v:v, lim:lim});
+      case 'toofar': return _cc_t('check.res.toofar','{v} to walk to the exit, at most {lim}',{v:v, lim:lim}); case 'noexit': return r.val ? _cc_t('check.res.partexit','No way to an exit from {v} of its floor',{v:v}) : _cc_t('check.res.noexit','No way to an exit found');
       case 'nostorey': return _cc_t('check.res.nostorey','Has no storey');
       case 'above': return _cc_t('check.res.above','Starts {v} above the next storey after {lim}',{v:v, lim:lim});
       case 'below': return _cc_t('check.res.below','Ends {v} below storey {lim}',{v:v, lim:lim});
@@ -35746,8 +35762,9 @@ function startApp() {
     return p ? _cc_t('check.problem.kind','This rule needs a newer version of ClashControl.') : '';
   }
   // What the user must know before reading "no results" as "fine".
-  function _ccCkRemark(rec) {
+  function _ccCkRemark(rec, rule) {
     return rec.problem ? _ccCkProblem(rec.problem) : !rec.checked ? _cc_t('check.noneToCheck','Nothing to check in these models')
+      : rec.other === 0 && rule && rule.kind === 'escape' ? _cc_t('check.noExit','No exit found, so nothing was checked. Choose the exits in the rule.')
       : rec.other === 0 ? _cc_t('check.noOther','None of the other elements are in these models')
       : rec.skipped ? _cc_t('check.noShape','{n} of {m} could not be checked: no usable shape',{n:rec.skipped, m:rec.checked}) : '';
   }
@@ -35758,6 +35775,7 @@ function startApp() {
       case 'gap': return _cc_t('check.kind.gap','Distance: stay clear of'); case 'reach': return _cc_t('check.kind.reach','Distance: must be near or touch');
       case 'front': return _cc_t('check.kind.front','Free space in front'); case 'inside': return _cc_t('check.kind.inside','Lies inside other elements');
       case 'holds': return _cc_t('check.kind.holds','Number of elements in a room'); case 'program': return _cc_t('check.kind.program','Rooms match a room list');
+      case 'escape': return _cc_t('check.kind.escape','Walking distance to an exit');
       case 'storey': return _cc_t('check.kind.storey','Stands on its own storey'); case 'ids': return _cc_t('check.kind.ids','IDS file');
     }
     return k;
@@ -35791,9 +35809,9 @@ function startApp() {
   function _ccCkShow(s, refs, fly) {
     if (!refs.length) return;
     // outlined (rooms appear that way too); the other side of a pair in its own colour
-    if (refs.length <= 300 && _highlightRefs) _highlightRefs(fly.pair && refs.length === 2 ? refs.map(function(r, i) { return Object.assign({role:i ? 'B' : 'A'}, r); }) : refs, true);
+    if (refs.length <= 300 && _highlightRefs) _highlightRefs(fly.pair && refs.length === 2 ? refs.map(function(r, i) { return Object.assign({role:i ? 'B' : 'A'}, r); }) : refs, true, fly.path);
     else if (_ghostOthers) _ghostOthers(refs);
-    if (fly.pt && _flyToElements) _flyToElements(refs, fly.pt === true ? null : new THREE.Vector3(fly.pt[0], fly.pt[1], fly.pt[2]));
+    if (fly.pt && _flyToElements) _flyToElements(refs, fly.pt === true ? null : new THREE.Vector3(fly.pt[0], fly.pt[1], fly.pt[2]), fly.path);
     invalidate(3);
   }
   // Results → one issue; it carries the elements, so BCF, comments and 3D work.
@@ -35823,7 +35841,7 @@ function startApp() {
       var rec = run.rules[r.id], n = {open:0, fix:0, ok:0, changed:0}, fresh = 0;
       if (r.off) { sum.push([r.name, null, null, null, null, null, _cc_t('check.off','Off')]); return; }
       run.results.forEach(function(x) { if (x.r !== r.id) return; n[view.status.get(x)]++; if (run.fresh[x.k]) fresh++; });
-      sum.push([r.name, rec ? rec.checked : null, n.open + n.changed, n.fix, n.ok, fresh, rec ? rec.error || _ccCkRemark(rec) : '']);
+      sum.push([r.name, rec ? rec.checked : null, n.open + n.changed, n.fix, n.ok, fresh, rec ? rec.error || _ccCkRemark(rec, r) : '']);
     });
     var rows = [[_cc_t('check.rep.rule','Rule'), _cc_t('check.rep.severity','Severity'), _cc_t('check.rep.status','Status'), _cc_t('check.rep.result','Result'), _cc_t('check.key.name','Name'), _cc_t('check.key.type','IFC type'), _cc_t('check.key.storey','Storey'), _cc_t('check.key.model','Model'),
       _cc_t('check.rep.note','Note'), _cc_t('check.rep.by','Decided by'), _cc_t('check.rep.on','Decided on'), _cc_t('check.rep.since','Found since'), 'GlobalId'].map(B)];
@@ -35899,7 +35917,7 @@ function startApp() {
       style=${{display:'flex',flexDirection:'column',gap:'var(--space-3)',padding:'var(--space-3)',background:'var(--bg-secondary)',border:'1px solid var(--border)',borderRadius:'var(--radius-md)',margin:'var(--space-2) var(--space-3)'}}>
       <label style=${S_CK_LABEL}><span>${_cc_t('check.ruleName','Name')}</span><input data-cc-ck-name="1" value=${r.name} placeholder=${_ccCkKind(k)} onInput=${function(e) { set({name:e.target.value}); }} style=${S_CK_IN} /></label>
       <div style=${ROW}><${CkSelect} label=${_cc_t('check.whatCheck','What to check')} value=${k} onChange=${function(v) { set({kind:v}); }} options=${window._ccChecks.kinds.map(function(x) { return [x, _ccCkKind(x)]; })} /></div>
-      ${k !== 'program' && html`<${CkFilter} id="on" s=${s} keys=${props.keys} label=${k === 'holds' ? _cc_t('check.whichRooms','Which rooms') : _cc_t('check.which','Which elements')} value=${r.on} onChange=${function(v) { set({on:v}); }} />`}
+      ${k !== 'program' && html`<${CkFilter} id="on" s=${s} keys=${props.keys} label=${k === 'holds' || k === 'escape' ? _cc_t('check.whichRooms','Which rooms') : _cc_t('check.which','Which elements')} value=${r.on} onChange=${function(v) { set({on:v}); }} />`}
       ${k === 'value' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}
         <${CkSelect} label=${_cc_t('check.condition','Condition')} value=${r.op || 'set'} onChange=${function(v) { set({op:v}); }} options=${_CC_CK_OPS.map(function(o) { return [o, _ccCkOp(o)]; })} />
         ${!/^(set|unset)$/.test(r.op || 'set') && html`<label style=${Object.assign({flex:'1 1 7rem'}, S_CK_LABEL)}><span>${_cc_t('check.value','Value')}</span><input data-cc-ck-val="1" value=${r.val == null ? '' : r.val} onInput=${function(e) { set({val:e.target.value}); }} style=${S_CK_IN} /></label>`}</div>
@@ -35907,8 +35925,8 @@ function startApp() {
       ${k === 'agree' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}<${CkSelect} label=${_cc_t('check.condition','Condition')} value=${r.op || 'is'} onChange=${function(v) { set({op:v}); }} options=${['is','isnt','gte','lte','has'].map(function(o) { return [o, _ccCkOp(o)]; })} />${key('key2', _cc_t('check.property2','Other property'))}</div>`}
       ${k === 'alike' && html`<div style=${ROW}>${key('by', _cc_t('check.sameBy','Elements with the same'))}${key('key', _cc_t('check.sameKey','have the same'))}</div>`}
       ${k === 'unique' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}</div><label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!r.perModel} onChange=${function(e) { set({perModel:e.target.checked}); }} />${_cc_t('check.perModel','Look at each model on its own')}</label>`}
-      ${/^(gap|reach|front|inside|holds)$/.test(k) && html`<${CkFilter} id="to" s=${s} keys=${props.keys} value=${r.to} onChange=${function(v) { set({to:v}); }}
-        label=${k === 'gap' ? _cc_t('check.to.gap','Stay clear of') : k === 'reach' ? _cc_t('check.to.reach','Must be near') : k === 'front' ? _cc_t('check.to.front','What must not stand in front') : k === 'inside' ? _cc_t('check.to.inside','Lie inside') : _cc_t('check.to.holds','Elements to count')} />`}
+      ${/^(gap|reach|front|inside|holds|escape)$/.test(k) && html`<${CkFilter} id="to" s=${s} keys=${props.keys} value=${r.to} onChange=${function(v) { set({to:v}); }}
+        label=${k === 'gap' ? _cc_t('check.to.gap','Stay clear of') : k === 'reach' ? _cc_t('check.to.reach','Must be near') : k === 'front' ? _cc_t('check.to.front','What must not stand in front') : k === 'inside' ? _cc_t('check.to.inside','Lie inside') : k === 'escape' ? _cc_t('check.to.escape','Exits: doors or rooms') : _cc_t('check.to.holds','Elements to count')} />`}
       ${/^(gap|reach|front|inside)$/.test(k) && html`<label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!r.cross} onChange=${function(e) { set({cross:e.target.checked}); }} />${_cc_t('check.cross','Only between different models')}</label>`}
       ${k === 'gap' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.minDist','Smallest distance (mm)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkSelect} label=${_cc_t('check.direction','Direction')} value=${r.dir || 'any'} onChange=${function(v) { set({dir:v}); }} options=${dirs} /></div>`}
       ${k === 'reach' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.maxDist','Largest distance (mm), 0 = touch')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkSelect} label=${_cc_t('check.direction','Direction')} value=${r.dir || 'any'} onChange=${function(v) { set({dir:v}); }} options=${dirs} /></div>`}
@@ -35916,6 +35934,8 @@ function startApp() {
         <${CkSelect} label=${_cc_t('check.sides','Side')} value=${r.sides || 'both'} onChange=${function(v) { set({sides:v}); }} options=${[['both',_cc_t('check.sides.both','Both sides free')],['one',_cc_t('check.sides.one','One side free is enough')]]} /></div>`}
       ${k === 'inside' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.minShare','At least (% of the volume)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.maxShare','At most (% of the volume)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
       ${k === 'holds' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.atLeast','At least')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.atMost','At most')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
+      ${k === 'escape' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.maxWalk','Longest walk (m)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkMm} label=${_cc_t('check.minDoor','Narrowest door (mm)')} value=${r.width} onChange=${function(v) { set({width:v}); }} /></div>
+        <div style=${S_CK_HINT}>${_cc_t('check.escapeHint','Leave the exits empty for the doors to outside on ground level; after the check, look at them with the Exits button. The walk goes through the rooms, doors, openings and stairs in the model; furniture does not count.')}</div>`}
       ${k === 'storey' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.storeyTol','Allowed below its storey (mm)')} value=${r.tol == null ? .5 : r.tol} onChange=${function(v) { set({tol:v}); }} /></div>`}
       ${k === 'program' && html`<label style=${S_CK_LABEL}><span>${_cc_t('check.program','Room list: copy three columns from Excel (room, number, area in m²)')}</span>
           <textarea data-cc-ck-program="1" rows="6" defaultValue=${(r.rows || []).map(function(x) { return [x.name, x.n, x.area].map(function(v) { return v == null ? '' : v; }).join('\t'); }).join('\n')} style=${Object.assign({}, S_CK_IN, {fontFamily:'var(--font-mono)',resize:'vertical'})}
@@ -36054,7 +36074,7 @@ function startApp() {
       groups.forEach(function(x) { if (groups.length === 1 || open[x.id]) x.list.slice(0, 200).forEach(function(r) { order.push(r); }); });
       return {rule:rule, hits:hits, groups:groups};
     });
-    function pick(r) { setCur(r.k); setNoting(null); _ccCkShow(s, r.refs, {pt:r.pt, pair:!!r.other}); }
+    function pick(r) { setCur(r.k); setNoting(null); _ccCkShow(s, r.refs, {pt:r.pt, pair:!!r.other, path:r.path}); }
     function decide(list, what) { _ccCkDecide(s, list, what); if (list.length === 1 && cur === list[0].k && show !== 'all') { var i = order.indexOf(list[0]), n = order[i + 1] || order[i - 1]; if (n) pick(n); } }
     function onKey(e) {
       if (!view || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -36109,7 +36129,8 @@ function startApp() {
             <div style=${{display:'flex',alignItems:'center',gap:'var(--space-2)',padding:'var(--space-1) var(--space-3)',minHeight:32}}>
               ${editSet && html`<input type="checkbox" aria-label=${_cc_t('check.ruleOn','Rule is on')} checked=${!rule.off} onChange=${function(e) { var on = e.target.checked; saveSet({rules:set.rules.map(function(x) { return x.id === rule.id ? Object.assign({}, x, {off:!on}) : x; })}); }} />`}
               <button type="button" aria-expanded=${t && open[rule.id] ? 'true' : 'false'} onClick=${function() { if (editSet) setEditing(rule); else if (t && t.hits.length) toggle(rule.id); }} style=${Object.assign({}, S_BTN_SM, {flex:1,minWidth:0,textAlign:'left',background:'none',padding:'var(--space-1) 0',color:rule.off ? 'var(--text-muted)' : 'var(--text-primary)',cursor:editSet || (t && t.hits.length) ? 'pointer' : 'default'})}>
-                ${rule.name}${(bad || (rec && (rec.error || _ccCkRemark(rec)))) && html`<span data-cc-ck-remark="1" style=${Object.assign({display:'block'}, S_CK_HINT)}>${rec && rec.error ? rec.error : bad ? _ccCkProblem(bad) : _ccCkRemark(rec)}</span>`}</button>
+                ${rule.name}${(bad || (rec && (rec.error || _ccCkRemark(rec, rule)))) && html`<span data-cc-ck-remark="1" style=${Object.assign({display:'block'}, S_CK_HINT)}>${rec && rec.error ? rec.error : bad ? _ccCkProblem(bad) : _ccCkRemark(rec, rule)}</span>`}</button>
+              ${!editSet && rule.kind === 'escape' && rec && !rec.error && rec.other > 0 && html`<button type="button" data-cc-ck-exits=${rec.other} title=${_cc_t('check.exitsHint','Show the exits that were used')} style=${S_BTN_GHOST_SM} onClick=${function() { _ccCkShow(s, rec.exits, {pt:true}); }}>${_cc_t('check.exits','Exits: {n}',{n:rec.other})}</button>`}
               ${editSet ? html`<button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { setEditing(rule); }}>${_cc_t('common.edit','Edit')}</button>`
                 : rule.off ? html`<span style=${S_CK_HINT}>${_cc_t('check.off','Off')}</span>`
                 : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || (rec.error || rec.skipped || rec.other === 0 ? '–' : '✓')}</span>`}
