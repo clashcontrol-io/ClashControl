@@ -191,6 +191,18 @@ try {
   const tabRail = page.getByRole('tablist', { name: 'Settings sections' });
   const tabLabels = await tabRail.getByRole('tab').allTextContents();
   if (JSON.stringify(tabLabels) !== JSON.stringify(expectedTabs)) fail('settings tab rail mismatch: ' + JSON.stringify(tabLabels));
+  // switching section never moves or resizes the window
+  const boxes = await page.evaluate(async () => {
+    const out = new Set(), card = document.querySelector('.cc-settings-card');
+    await Promise.all(card.parentElement.getAnimations({ subtree: true }).map((x) => x.finished.catch(() => {}))); // the opening animation
+    for (const t of document.querySelectorAll('.cc-settings-tabs [role=tab]')) {
+      t.click(); await new Promise((r) => setTimeout(r, 50));
+      const b = card.getBoundingClientRect(); out.add([b.x, b.y, b.width, b.height].join());
+    }
+    document.querySelector('.cc-settings-tabs [role=tab]').click();
+    return [...out];
+  });
+  if (boxes.length !== 1) fail('the settings window jumps between sections: ' + boxes.join(' | '));
   if (!(await page.getByText('Auto fly-to on click').isVisible())) fail('General settings tab did not show Viewer content by default');
   const settingsMarkers = {
     'Measurement': 'Display units', 'Walk mode': 'Eye height', 'Privacy & Data': 'Anonymous data sharing',

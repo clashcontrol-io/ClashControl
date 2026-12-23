@@ -730,11 +730,25 @@
         width:20px!important; height:20px!important;
       }
     }
+    /* Settings: one fixed size for every section, so switching never moves the
+       window. Rows read like a property panel: name left, control right in one column. */
+    .cc-settings-card{width:760px;height:min(640px,85vh)}
+    .cc-settings-panel{scrollbar-gutter:stable}
+    .cc-set-row > :first-child:not(:last-child){flex:1 1 0;min-width:0}
+    .cc-set-row > :not(:first-child){flex-shrink:0}
+    .cc-set-row > select{width:200px}
+    body:has(.cc-settings-card) .cc-bottom-banner{display:none!important}
     /* Settings on a phone: the section list is a horizontal, scrollable tab
        row above the content (accent underline, DESIGN.md Tabs) instead of a
        168 px column that squeezes every row and clips its controls. */
     @media(max-width:640px){
       .cc-settings-layout{flex-direction:column!important}
+      .cc-settings-panel{padding:var(--space-2) var(--space-3) var(--space-5)!important}
+      .cc-set-row > select{width:172px}
+      .cc-set-row:has(> div > input[type=text]){flex-wrap:wrap}
+      .cc-set-row:has(> div > input[type=text]) > :first-child{flex-basis:100%}
+      .cc-set-row > div:has(> input[type=text]){flex-shrink:1!important;min-width:0}
+      .cc-set-row > div > input[type=text]{min-width:0}
       .cc-settings-nav{width:auto!important;padding:0 var(--space-3)!important;border-right:none!important;border-bottom:1px solid var(--border-subtle);overflow-x:auto!important;overflow-y:hidden!important;flex-direction:row!important}
       .cc-settings-nav > span{display:none!important}
       .cc-settings-nav > a{white-space:nowrap;align-self:center}
@@ -42399,7 +42413,7 @@ function startApp() {
     function sel(k){return function(e){var u={};u[k]=e.target.value;d({t:A.UPD_PREFS,u:u});}}
     var LBL={fontSize:'var(--text-sm)',color:'var(--text-muted)',display:'block',marginBottom:'var(--space-1)'};
     var SEC=Object.assign({}, S_SECTION_LABEL, {marginBottom:'var(--space-2)',marginTop:'var(--space-4)'});
-    var TROW={display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',padding:'var(--space-2) 0',gap:'var(--space-2) var(--space-4)',borderBottom:'1px solid var(--border-subtle)'};
+    var TROW={display:'flex',justifyContent:'space-between',alignItems:'center',padding:'var(--space-2) 0',gap:'var(--space-4)',borderBottom:'1px solid var(--border-subtle)'};
     var TLBL={fontSize:'var(--text-md)',color:'var(--text-primary)',fontWeight:'var(--weight-medium)'};
     var TSUB={fontSize:'var(--text-xs)',color:'var(--text-muted)',marginTop:'2px',lineHeight:'var(--leading-base)'};
     function Toggle(tp) {
@@ -42411,33 +42425,42 @@ function startApp() {
       </div>`;
     }
     var NAVBTN = function(on){return {...S_BTN,display:'block',width:'100%',textAlign:'left',background:on?'var(--bg-tertiary)':'none',color:on?'var(--text-primary)':'var(--text-muted)',fontWeight:on?'var(--weight-semibold)':'var(--weight-regular)',fontSize:'var(--text-sm)',padding:'var(--space-2) var(--space-3)',borderRadius:'0 var(--radius-sm) var(--radius-sm) 0',borderLeft:on?'2px solid var(--accent)':'2px solid transparent'};};
-    return html`<div class="cc-modal-backdrop" style=${S_BACKDROP} role="dialog" aria-modal="true" aria-labelledby="cc-settings-title" onClick=${function(){d({t:A.SETTINGS,v:false});}}><div ref=${cardRef} tabindex="-1" class="cc-modal-card" style=${{...S_MODAL_CARD,width:640,overflow:'hidden',display:'flex',flexDirection:'column',outline:'none'}} onClick=${function(e){e.stopPropagation();}}>
+    // arrow keys walk the section list, as in any tab list
+    function onTabKey(e) {
+      var step = {ArrowDown:1, ArrowRight:1, ArrowUp:-1, ArrowLeft:-1}[e.key];
+      if (!step) return;
+      e.preventDefault();
+      var n = SETTINGS_TABS.length, at = (SETTINGS_TABS.findIndex(function(t){return t.id===activeTab;}) + step + n) % n;
+      setActiveTab(SETTINGS_TABS[at].id);
+      e.currentTarget.children[at].focus();
+    }
+    return html`<div class="cc-modal-backdrop" style=${S_BACKDROP} role="dialog" aria-modal="true" aria-labelledby="cc-settings-title" onClick=${function(){d({t:A.SETTINGS,v:false});}}><div ref=${cardRef} tabindex="-1" class="cc-modal-card cc-settings-card" style=${{...S_MODAL_CARD,overflow:'hidden',display:'flex',flexDirection:'column',outline:'none'}} onClick=${function(e){e.stopPropagation();}}>
       <div style=${S_MODAL_HEADER}>
         <span id="cc-settings-title" style=${S_MODAL_TITLE}>${_cc_t('panel.settings.title','Settings')}</span>
         <button onClick=${function(){d({t:A.SETTINGS,v:false})}} style=${S_MODAL_CLOSE} aria-label=${_cc_t('settings.closeAria','Close settings')}>✕</button>
       </div>
       <div class="cc-settings-layout" style=${{display:'flex',flex:1,minHeight:0,overflow:'hidden'}}>
         <div class="cc-settings-nav" style=${{width:168,flexShrink:0,padding:'var(--space-2) var(--space-2) var(--space-3) 0',borderRight:'1px solid var(--border-subtle)',overflowY:'auto',display:'flex',flexDirection:'column'}}>
-          <div class="cc-settings-tabs" role="tablist" aria-orientation="vertical" aria-label=${_cc_t('settings.sectionsAria','Settings sections')} style=${{display:'flex',flexDirection:'column',gap:2}}>
-            ${SETTINGS_TABS.map(function(t){return html`<button key=${t.id} role="tab" aria-selected=${activeTab===t.id}
+          <div class="cc-settings-tabs" role="tablist" aria-orientation="vertical" aria-label=${_cc_t('settings.sectionsAria','Settings sections')} onKeyDown=${onTabKey} style=${{display:'flex',flexDirection:'column',gap:2}}>
+            ${SETTINGS_TABS.map(function(t){return html`<button key=${t.id} role="tab" aria-selected=${activeTab===t.id} tabindex=${activeTab===t.id?0:-1}
               onClick=${function(){setActiveTab(t.id);}} style=${NAVBTN(activeTab===t.id)}>${_cc_t('settings.tab.' + t.id, t.label)}</button>`;})}
           </div>
           <span style=${{flex:1}}></span>
           <a href="https://github.com/sponsors/clashcontrol-io" target="_blank" rel="noopener"
             style=${{fontSize:'var(--text-xs)',color:'var(--text-muted)',padding:'var(--space-2) var(--space-3)'}}>${_cc_t('settings.supportTheProject','Support the project')}</a>
         </div>
-        <div style=${{flex:1,minWidth:0,overflowY:'auto',padding:'var(--space-2) var(--space-5) var(--space-5) var(--space-5)'}}>
+        <div key=${activeTab} class="cc-settings-panel" role="tabpanel" style=${{flex:1,minWidth:0,overflowY:'auto',padding:'var(--space-2) var(--space-5) var(--space-5) var(--space-5)'}}>
         ${activeTab==='general' && html`<${React.Fragment}>
         <div style=${SEC}>${_cc_t('settings.viewer','Viewer')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.autoFlyToOn','Auto fly-to on click')}</div><div style=${TSUB}>${_cc_t('settings.cameraMovesToElement','Camera moves to element when selecting a clash or issue')}</div></div>
           <${Toggle} on=${p.autoFlyTo!==false} onToggle=${tog('autoFlyTo')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.autoHighlightElement','Auto highlight element')}</div><div style=${TSUB}>${_cc_t('settings.highlightTheElementWith','Highlight the element with a blue box when clicking a clash or issue')}</div></div>
           <${Toggle} on=${p.autoHighlight!==false} onToggle=${tog('autoHighlight')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.scrollZoomSpeed','Scroll zoom speed')}</div><div style=${TSUB}>${_cc_t('settings.howFastTheViewport','How fast the viewport zooms when you scroll. Default 1×.')}</div></div>
           <div style=${{display:'flex',alignItems:'center',gap:'var(--space-2)'}}>
             <input type="range" min="0.25" max="4" step="0.05"
@@ -42447,7 +42470,7 @@ function startApp() {
             <span style=${{fontFamily:'var(--font-mono)',minWidth:30,fontSize:'var(--text-xs)'}}>${((p.zoomSens!=null?p.zoomSens:1)).toFixed(2)}×</span>
           </div>
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.pointerDevice','Pointer device')}</div><div style=${TSUB}>${_cc_t('settings.howScrollingTwoFinger','How scrolling/two-finger gestures are interpreted. Auto detects a trackpad from the scroll pattern.')}</div></div>
           <select value=${p.navInputMode||'auto'} onChange=${function(e){ d({t:A.UPD_PREFS,u:{navInputMode:e.target.value}}); }}
             style=${{background:'var(--bg-secondary)',color:'var(--text-primary)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',padding:'var(--space-1) var(--space-2)',fontSize:'var(--text-xs)'}}>
@@ -42456,29 +42479,29 @@ function startApp() {
             <option value="trackpad">${_cc_t('settings.trackpad','Trackpad')}</option>
           </select>
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.showGrid','Show grid')}</div><div style=${TSUB}>${_cc_t('settings.displayTheReferenceGrid','Display the reference grid in the 3D view')}</div></div>
           <${Toggle} on=${p.showGrid!==false} onToggle=${tog('showGrid')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.showAxes','Show axes')}</div><div style=${TSUB}>${_cc_t('settings.displayTheXY','Display the X/Y/Z axes indicator')}</div></div>
           <${Toggle} on=${p.showAxes!==false} onToggle=${tog('showAxes')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.showMarkers','Show markers')}</div><div style=${TSUB}>${_cc_t('settings.display3dMarkersRed','Display 3D markers — red / grey for clashes by severity, green for issues')}</div></div>
           <${Toggle} on=${!!p.showMarkers} onToggle=${tog('showMarkers')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.hoverHighlight','Hover highlight')}</div><div style=${TSUB}>${_cc_t('settings.highlightElementsOnMouse','Highlight elements on mouse hover with wireframe overlay')}</div></div>
           <${Toggle} on=${p.hoverHighlight!==false} onToggle=${tog('hoverHighlight')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div><div style=${TLBL}>${_cc_t('settings.outlineSelected','Outline selected')}</div><div style=${TSUB}>${_cc_t('settings.addGlowingOutlineEffect','Add glowing outline effect to selected elements')}</div></div>
           <${Toggle} on=${p.outlineSelected!==false} onToggle=${tog('outlineSelected')} />
         </div>
 
         <div style=${SEC}>${_cc_t('settings.import','Import')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.modelUnitScale','Model unit scale')}</div>
             <div style=${TSUB}>${_cc_t('settings.overrideAutoDetectedUnits','Override auto-detected units. Use Auto unless elevations or 2D sheets look wrong.')}</div>
@@ -42493,7 +42516,7 @@ function startApp() {
           </select>
         </div>
 
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.bigFiles','Big IFC files (over 200 MB)')}</div>
             <div style=${TSUB}>${_ccCanReadFromDisk() ? _cc_t('settings.bigFilesSub','Read from disk: no copy in the browser. Leave the file in its place; the browser may ask permission again next time.')
@@ -42508,7 +42531,7 @@ function startApp() {
         </div>
 
         <div style=${SEC}>${_cc_t('settings.detection','Detection')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.autoRerun','Re-check clashes automatically')}</div>
             <div style=${TSUB}>${_cc_t('settings.autoRerunSub','After a model changes, run the last detection again with the saved rules. Only changed elements are checked again.')}</div>
@@ -42523,7 +42546,7 @@ function startApp() {
         </div>
 
         <div style=${SEC}>${_cc_t('settings.languageRegion','Language & Region')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.language','Language')}</div>
             <div style=${TSUB}>${_cc_t('settings.communityContributedUiTranslation','Community-contributed UI translation. Anything untranslated stays in English.')}</div>
@@ -42543,7 +42566,7 @@ function startApp() {
             ${localePacks.map(function(pk){return html`<option key=${pk.lang} value=${pk.lang}>${pk.name}${typeof pk.coverage==='number' && pk.coverage<0.95 ? ' — ' + _cc_t('settings.localePartial','{n}% translated',{n:Math.floor(pk.coverage*100)}) : ''}</option>`;})}
           </select>
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.regionalCode','Regional code (country pack)')}</div>
             <div style=${TSUB}>${_cc_t('settings.regionalCodeSub','Country-specific rules and presets: accessibility thresholds, national data standards, coordinate systems and 3D context. Chosen automatically from the model (address, coordinate system or site location) unless you pick one here.')}</div>
@@ -42570,7 +42593,7 @@ function startApp() {
         </${React.Fragment}>`}
         ${activeTab==='measurement' && html`<${React.Fragment}>
         <div style=${SEC}>${_cc_t('settings.measurement.section','Measurement')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.measurement.units','Display units')}</div>
             <div style=${TSUB}>${_cc_t('settings.measurement.unitsSub','How measurement values are formatted. Auto detects from the IFC project unit (imperial = feet/inches).')}</div>
@@ -42584,7 +42607,7 @@ function startApp() {
             <option value="imperial-fractional">${_cc_t('settings.measurement.imperialFractional','Imperial fractional (5\' 4 3/16")')}</option>
           </select>
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.measurement.precision','Decimal precision')}</div>
             <div style=${TSUB}>${_cc_t('settings.measurement.precisionSub','Number of decimals shown for metres / feet. mm uses whole numbers; fractional uses 1/16".')}</div>
@@ -42599,14 +42622,14 @@ function startApp() {
             <option value="4">4</option>
           </select>
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.measurement.magnifier','PointerLens magnifier')}</div>
             <div style=${TSUB}>${_cc_t('settings.measurement.magnifierSub','Hold Z while measuring to show a 4× magnifier near the cursor. Off by default — small extra GPU cost on large models.')}</div>
           </div>
           <${Toggle} on=${!!p.measureMagnifier} onToggle=${tog('measureMagnifier')} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.measurement.calibrate','Calibrate distance')}</div>
             <div style=${TSUB}>${_cc_t('settings.measurement.calibrateSub','Rare. Pick two points whose real distance you know to fix mis-scaled imports. The model geometry won\'t change — only display values do.')}</div>
@@ -42622,7 +42645,7 @@ function startApp() {
         ${(function(){
           var f = (typeof window._ccWalkGetFlags === 'function') ? window._ccWalkGetFlags() : {height:1.7,sensitivity:1,invertY:false,foot:false,bob:false,collision:true};
           return html`<${React.Fragment}>
-            <div style=${TROW}>
+            <div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.walk.eyeHeight','Eye height')}</div>
                 <div style=${TSUB}>${_cc_t('settings.walk.eyeHeightSub','Default standing height when entering walk mode. Crouch (hold C in walk) drops to 1.05 m temporarily.')}</div>
@@ -42635,7 +42658,7 @@ function startApp() {
                 <option value="5">${_cc_t('settings.walk.drone','Drone (5 m)')}</option>
               </select>
             </div>
-            <div style=${TROW}>
+            <div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.walk.sensitivity','Mouse sensitivity')}</div>
                 <div style=${TSUB}>${_cc_t('settings.walk.sensitivitySub','Multiplier on look speed. 1.00 is the default; lower = calmer, higher = snappier.')}</div>
@@ -42644,28 +42667,28 @@ function startApp() {
                 onInput=${function(e){ if(window._ccWalkSetSensitivity) window._ccWalkSetSensitivity(parseFloat(e.target.value)); }}
                 style=${{width:140, accentColor:'var(--accent)'}} />
             </div>
-            <div style=${TROW}>
+            <div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.walk.invertY','Invert Y axis')}</div>
                 <div style=${TSUB}>${_cc_t('settings.walk.invertYSub','Pulling the mouse down looks up. Common for flight-sim users.')}</div>
               </div>
               <${Toggle} on=${!!f.invertY} onToggle=${function(){ if(window._ccWalkSetInvertY) window._ccWalkSetInvertY(!f.invertY); }} />
             </div>
-            <div style=${TROW}>
+            <div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.walk.collision','Wall collision')}</div>
                 <div style=${TSUB}>${_cc_t('settings.walk.collisionSub','On by default. Off behaves like fly. In walk, hold Alt to pass through walls temporarily.')}</div>
               </div>
               <${Toggle} on=${!!f.collision} onToggle=${function(){ if(window._ccWalkSetCollision) window._ccWalkSetCollision(!f.collision); }} />
             </div>
-            <div style=${TROW}>
+            <div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.walk.headBob','Head-bob')}</div>
                 <div style=${TSUB}>${_cc_t('settings.walk.headBobSub','Subtle camera bob while moving. Off by default — feels great in Present, distracting in Review.')}</div>
               </div>
               <${Toggle} on=${!!f.bob} onToggle=${function(){ if(window._ccWalkSetBob) window._ccWalkSetBob(!f.bob); }} />
             </div>
-            <div style=${TROW}>
+            <div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.walk.footsteps','Footstep audio')}</div>
                 <div style=${TSUB}>${_cc_t('settings.walk.footstepsSub','Tiny click on each footfall. Adds presence in cinematic walkthroughs; off by default.')}</div>
@@ -42677,14 +42700,14 @@ function startApp() {
         </${React.Fragment}>`}
         ${activeTab==='privacy' && html`<${React.Fragment}>
         <div style=${SEC}>${_cc_t('settings.privacy.section','Privacy')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.privacy.anonData','Anonymous data sharing')}</div>
             <div style=${TSUB}>${_cc_t('settings.privacy.anonDataSub','Send anonymous IFC type and geometry metrics to help improve the AI clash classifier. No project names, element names, or coordinates are sent.')}</div>
           </div>
           <${Toggle} on=${dataConsent} onToggle=${toggleConsent} />
         </div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div>
             <div style=${TLBL}>${_cc_t('settings.privacy.annotationButtons','Show annotation buttons')}</div>
             <div style=${TSUB}>${_cc_t('settings.privacy.annotationButtonsSub','Show thumbs up/down buttons on clash cards to label true vs false positives')}</div>
@@ -42751,7 +42774,7 @@ function startApp() {
                 </div>
               </div>`;
             })}
-            <div style=${{...TROW,borderBottom:'none'}}>
+            <div class="cc-set-row" style=${{...TROW,borderBottom:'none'}}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.privacy.geoCache','Geometry cache')}</div>
                 <div style=${TSUB}>${_cc_t('settings.privacy.geoCacheSub','Decoded geometry for fast project switching — {bytes}. Safe to clear; models re-parse on next load.',{bytes:fmt(storageReport.idb.geoBytes)})}</div>
@@ -42764,7 +42787,7 @@ function startApp() {
         </${React.Fragment}>`}
         ${activeTab==='shared' && html`<${React.Fragment}>
         <div style=${SEC}>${_cc_t('settings.shared.section','Shared Project')}</div>
-        <div style=${TROW}>
+        <div class="cc-set-row" style=${TROW}>
           <div style=${{flex:1}}>
             <div style=${TLBL}>${_cc_t('share.yourName','Your name')}</div>
             <div style=${TSUB}>${_cc_t('settings.shared.yourNameSub','Shown in shared issues to identify who made changes')}</div>
@@ -42777,7 +42800,7 @@ function startApp() {
           var spLink = _ccShareLink(), spId = spLink ? spLink.id : null;
           var holder = _ccShareLinkHolder(), folderHolds = !!(holder && holder.src === 'folder');
           return html`<div>
-            ${spId && html`<div style=${TROW}>
+            ${spId && html`<div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('settings.shared.projectKey','Project Key')}</div>
                 <div style=${TSUB}>${_cc_t('settings.shared.projectKeySub','Share this key with your team. Issue status, priority, assignee, title and description sync automatically.')}</div>
@@ -42811,13 +42834,13 @@ function startApp() {
                 }()}
               </div>
             </div>`}
-            ${!spId && folderHolds && html`<div style=${TROW}>
+            ${!spId && folderHolds && html`<div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('share.sharedProject','Shared project')}</div>
                 <div data-cc-share-mode-note="folder" style=${{...S_NOTE,marginTop:'var(--space-1)'}}>${_ccShareOtherModeText(holder)}</div>
               </div>
             </div>`}
-            ${!spId && !folderHolds && html`<div style=${TROW}>
+            ${!spId && !folderHolds && html`<div class="cc-set-row" style=${TROW}>
               <div>
                 <div style=${TLBL}>${_cc_t('share.sharedProject','Shared project')}</div>
                 <div style=${TSUB}>${_cc_t('settings.shared.sharedProjectSub','Sync clash decisions with your team. No account needed — just share the project key.')}</div>
@@ -42864,22 +42887,26 @@ function startApp() {
         </${React.Fragment}>`}
         ${activeTab==='issues' && html`<${React.Fragment}>
         <div style=${SEC}>${_cc_t('settings.issues.section','Issue Defaults')}</div>
-        <div style=${{display:'flex',gap:'var(--space-2)',padding:'var(--space-2) 0'}}>
-          <div style=${{flex:1}}><label style=${LBL}>${_cc_t('settings.issues.defaultPriority','Default Priority')}</label>
-            <select value=${p.defaultPriority||'normal'} onChange=${sel('defaultPriority')} style=${S_INPUT}>
+        <div class="cc-set-row" style=${TROW}>
+          <div style=${TLBL}>${_cc_t('settings.issues.defaultPriority','Default Priority')}</div>
+          <select aria-label=${_cc_t('settings.issues.defaultPriority','Default Priority')} value=${p.defaultPriority||'normal'} onChange=${sel('defaultPriority')} style=${{background:'var(--bg-tertiary)',color:'var(--text-primary)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',padding:'var(--space-1) var(--space-2)',fontSize:'var(--text-sm)'}}>
               <option value="critical">${_cc_t('newIssue.priorityCritical','Critical')}</option><option value="high">${_cc_t('newIssue.priorityHigh','High')}</option><option value="normal">${_cc_t('newIssue.priorityNormal','Normal')}</option><option value="low">${_cc_t('newIssue.priorityLow','Low')}</option>
-            </select></div>
-          <div style=${{flex:1}}><label style=${LBL}>${_cc_t('settings.issues.defaultStatus','Default Status')}</label>
-            <select value=${p.defaultStatus||'open'} onChange=${sel('defaultStatus')} style=${S_INPUT}>
+          </select>
+        </div>
+        <div class="cc-set-row" style=${TROW}>
+          <div style=${TLBL}>${_cc_t('settings.issues.defaultStatus','Default Status')}</div>
+          <select aria-label=${_cc_t('settings.issues.defaultStatus','Default Status')} value=${p.defaultStatus||'open'} onChange=${sel('defaultStatus')} style=${{background:'var(--bg-tertiary)',color:'var(--text-primary)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',padding:'var(--space-1) var(--space-2)',fontSize:'var(--text-sm)'}}>
               ${Object.keys(STAT).map(function(k){return html`<option key=${k} value=${k}>${STAT[k].label}</option>`})}
-            </select></div>
-          <div style=${{flex:1}}><label style=${LBL}>${_cc_t('settings.issues.defaultCategory','Default Category')}</label>
-            <select value=${p.defaultCategory||'design'} onChange=${sel('defaultCategory')} style=${S_INPUT}>
+          </select>
+        </div>
+        <div class="cc-set-row" style=${TROW}>
+          <div style=${TLBL}>${_cc_t('settings.issues.defaultCategory','Default Category')}</div>
+          <select aria-label=${_cc_t('settings.issues.defaultCategory','Default Category')} value=${p.defaultCategory||'design'} onChange=${sel('defaultCategory')} style=${{background:'var(--bg-tertiary)',color:'var(--text-primary)',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',padding:'var(--space-1) var(--space-2)',fontSize:'var(--text-sm)'}}>
               <option value="design">${_cc_t('newIssue.categoryDesign','Design')}</option><option value="coordination">${_cc_t('newIssue.categoryCoordination','Coordination')}</option><option value="constructability">${_cc_t('newIssue.categoryConstructability','Constructability')}</option><option value="safety">${_cc_t('newIssue.categorySafety','Safety')}</option><option value="code_compliance">${_cc_t('newIssue.categoryCodeCompliance','Code Compliance')}</option><option value="other">${_cc_t('newIssue.categoryOther','Other')}</option>
-            </select></div>
+          </select>
         </div>
         </${React.Fragment}>`}
-        ${activeTab==='advanced' && html`<${AdvancedSettingsTab} d=${d} prefs=${p} models=${models} rules=${rules} SEC=${SEC} TROW=${TROW} TLBL=${TLBL} TSUB=${TSUB} />`}
+        ${activeTab==='advanced' && html`<${AdvancedSettingsTab} d=${d} prefs=${p} models=${models} rules=${rules} SEC=${SEC} TROW=${TROW} TLBL=${TLBL} TSUB=${TSUB} Toggle=${Toggle} />`}
         </div>
       </div>
     </div></div>`;
@@ -42936,18 +42963,15 @@ function startApp() {
 
     var filledCount = Object.keys(defaultTols).length;
 
-    return html`<div style=${{padding:'var(--space-1) var(--space-5) var(--space-4) var(--space-5)'}}>
+    return html`<div>
       <div style=${SEC}>${_cc_t('settings.advanced.section','Type-Pair Tolerances')}</div>
 
-      <div style=${TROW}>
+      <div class="cc-set-row" style=${TROW}>
         <div>
           <div style=${TLBL}>${_cc_t('settings.advanced.customTolerances','Custom tolerances per type pair')}</div>
           <div style=${TSUB}>${_cc_t('settings.advanced.customTolerancesSub','Override the default gap ({gap}mm) for specific IFC type combinations{filled}',{gap:defaultGap,filled:filledCount?' — '+_cc_t('settings.advanced.setCount','{n} set',{n:filledCount}):''})}</div>
         </div>
-        <div onClick=${toggleEnabled} role="switch" aria-checked=${tolEnabled} tabindex="0"
-          style=${{width:38,height:22,borderRadius:'var(--radius-lg)',background:tolEnabled?'var(--accent)':'var(--text-faint)',cursor:'pointer',position:'relative',transition:'background .2s',flexShrink:0}}>
-          <div style=${{width:18,height:18,borderRadius:'var(--radius-md)',background:'#fff',position:'absolute',top:2,left:tolEnabled?18:2,transition:'left .2s',boxShadow:'0 1px 3px rgba(0,0,0,.2)'}}></div>
-        </div>
+        <${props.Toggle} on=${tolEnabled} onToggle=${toggleEnabled} />
       </div>
 
       ${tolEnabled && html`<div style=${{marginTop:'var(--space-2)'}}>
@@ -48599,17 +48623,19 @@ function startApp() {
       background:'var(--bg-secondary)', border:'1px solid var(--border)',
       borderRadius:'var(--radius-md)', padding:'var(--space-3) var(--space-4)',
       boxShadow:'0 12px 32px rgba(0,0,0,.4)',
-      display:'flex', alignItems:'center', gap:'var(--space-3)',
+      display:'flex', flexWrap:'wrap', justifyContent:'flex-end', alignItems:'center', gap:'var(--space-3)',
       fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:'var(--leading-base)'
     }}>
       <span style=${{fontSize:'var(--text-lg)',color:'var(--accent)',flexShrink:0}}>\u2139</span>
-      <span style=${{flex:1}}>
+      <span style=${{flex:'1 1 13rem'}}>
         ${_cc_t('privacyBanner.helpImprove','Help improve ClashControl by sharing')} <strong style=${{color:'var(--text-primary)'}}>${_cc_t('privacyBanner.minimisedMetrics','minimised clash metrics and sanitised command feedback')}</strong>. ${_cc_t('privacyBanner.neverUploaded','Model files and coordinates are never uploaded. Nothing is shared unless you allow it, and you can change this anytime in Settings.')}
       </span>
+      <span style=${{display:'flex',gap:'var(--space-2)',flexShrink:0}}>
       <button onClick=${function(){choose('denied');}}
         style=${{...S_BTN,padding:'var(--space-1) var(--space-2)',background:'transparent',border:'1px solid var(--border)',borderRadius:'var(--radius-sm)',color:'var(--text-secondary)',fontSize:'var(--text-xs)',whiteSpace:'nowrap',flexShrink:0}}>${_cc_t('privacyBanner.noThanks','No thanks')}</button>
       <button onClick=${function(){choose('granted');}}
         style=${{...S_BTN,padding:'var(--space-1) var(--space-3)',background:'var(--accent)',border:'none',borderRadius:'var(--radius-sm)',color:'var(--accent-contrast)',fontSize:'var(--text-xs)',fontWeight:600,whiteSpace:'nowrap',flexShrink:0}}>${_cc_t('privacyBanner.allowSharing','Allow sharing')}</button>
+      </span>
     </div>`;
   }
 
