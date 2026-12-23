@@ -24,13 +24,18 @@ test('an exact name wins over a look-alike', () => {
   assert.equal(find('zbp_bwk_pdr_brandscheidingen', [], [fire, lower]), lower);
 });
 test('a renamed file with the same elements is a version, by GlobalId or by geometry', () => {
-  assert.equal(find('something else', els(40, 'g', 9000), models), fire, 'same GlobalIds, moved');
+  assert.equal(find('something else', els(40, 'g', 5), models), fire, 'same GlobalIds, shifted a little');
   assert.equal(find('something else', els(40, 'renewed'), models), fire, 'same boxes, renewed GlobalIds');
 });
 test('an extract or another model stays a model of its own', () => {
   assert.equal(find('only storey 1', arch.elements.slice(0, 30), models), null, 'extract of a loaded model');
   assert.equal(find('installations', els(90, 'm', 1000.5), models), null, 'other elements in the same place');
+  assert.equal(find('Building B', els(40, 'g', 9000), models), null, 'a copy of the building next door: replacing would lose the first');
   assert.equal(find('empty', [], models), null);
+});
+test('files picked together never replace each other by content', () => {
+  assert.equal(find('something else', els(40), models, new Set([1])), null);
+  assert.equal(find('zbp bwk pdr brandscheidingen', els(40), models, new Set([1])), fire, 'the same name still is');
 });
 test('no load path asks or warns about duplicates any more', () => {
   assert.doesNotMatch(html, /_checkModelOverlap|Duplicate model load cancelled/);

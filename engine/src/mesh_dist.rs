@@ -170,11 +170,7 @@ fn seg_seg_dist_sq(
 /// Minimum distance between two triangles: 6 vertex-to-opposite-triangle
 /// checks + 9 edge-edge checks, "first strictly smaller wins" — same fixed
 /// order as the JS reference's `_triTriDistSq`. Returns (dist_sq, pt_a, pt_b).
-pub fn tri_tri_dist_sq(tris_a: &[f32], oa9: usize, tris_b: &[f32], ob9: usize) -> (f64, [f64; 3], [f64; 3]) {
-    tri_tri_dist_sq_ex(tris_a, oa9, tris_b, ob9, false)
-}
-
-/// `tri_tri_dist_sq` with JS `_triTriDistSq`'s `skipEE`: when the caller has
+/// `skip_ee` (JS `skipEE`): when the caller has
 /// proven (`ee_lower_sq`) that no edge-edge sub-test can come out below its
 /// running best, those 9 are not evaluated. The result then only serves the
 /// caller's strict `d < best` test, which it decides exactly like the full

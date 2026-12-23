@@ -5,13 +5,7 @@
 fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
-            "register_meshes",
-            "register_mesh",
-            "unregister_mesh",
-            "clear_meshes",
-            "intersect_batch",
-            "min_dist_batch",
-            "min_dist_within_batch",
+            "narrow",
             "engine_info",
         ]),
     ))

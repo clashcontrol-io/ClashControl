@@ -258,6 +258,7 @@ struct RegisteredMesh {
     /// functions treat that as an empty input (no hit / Infinity distance),
     /// so registered-empty meshes behave identically.
     bvh: Option<BvhNode>,
+    cache: refine::Cache,
 }
 
 /// Registry of meshes whose triangle data and BVH are built ONCE and reused
@@ -282,7 +283,7 @@ impl Engine {
     /// builds its BVH with the same code the free functions use.
     pub fn register(&mut self, id: u32, tris: &[f32]) {
         let bvh = if tris.len() < 9 { None } else { Some(BvhNode::build(tris)) };
-        self.meshes.insert(id, RegisteredMesh { tris: tris.to_vec(), bvh });
+        self.meshes.insert(id, RegisteredMesh { tris: tris.to_vec(), bvh, cache: Default::default() });
     }
 
     /// Drop mesh `id`. Returns whether it was registered.
@@ -563,7 +564,7 @@ impl RegisteredMesh {
     /// construction to `Engine::register`.
     fn build(tris: Vec<f32>) -> RegisteredMesh {
         let bvh = if tris.len() < 9 { None } else { Some(BvhNode::build(&tris)) };
-        RegisteredMesh { tris, bvh }
+        RegisteredMesh { tris, bvh, cache: Default::default() }
     }
 }
 
@@ -619,6 +620,26 @@ impl Engine {
             (Some(ba), Some(bb)) => Some(min_distance_within_prebuilt(ba, &a.tris, bb, &b.tris, seed_sq)),
             _ => Some(vec![f64::INFINITY]),
         }
+    }
+}
+
+mod refine;
+
+#[wasm_bindgen]
+impl Engine {
+    /// The element's boxes, `[engine-frame min xyz, max xyz, world min xyz,
+    /// max xyz]`, needed by `narrow`. Returns whether `id` is registered.
+    pub fn set_boxes(&mut self, id: u32, boxes: &[f64]) -> bool {
+        match (self.meshes.get_mut(&id), boxes.try_into()) {
+            (Some(m), Ok(b)) => { m.cache.boxes = Some(b); true }
+            _ => false,
+        }
+    }
+
+    /// Hit, clearance and refinement of one pair in one call: the JS worker's
+    /// 17-float record (`refine::narrow`). `None` when an id is unknown.
+    pub fn narrow(&self, id_a: u32, id_b: u32, flags: u32, seed_sq: f64) -> Option<Vec<f64>> {
+        Some(refine::narrow(self.meshes.get(&id_a)?, self.meshes.get(&id_b)?, flags, seed_sq).to_vec())
     }
 }
 

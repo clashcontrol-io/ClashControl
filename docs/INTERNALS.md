@@ -647,7 +647,7 @@ Rule: only changes that are faster with the same answer on every path (JS, state
 
 IfcVirtualElement / IfcAnnotation / IfcGrid are not building parts. Before, the main-thread fallback skipped their geometry and kept stub elements, while the worker (the default path) decoded, packed, drew and clashed them, and kept no stubs at all (neither for them nor for rooms without geometry).
 - **Loaders (identical by construction):** both call the same helpers. With any such element in the file, the stream runs over `_ccIfcStreamOrder`'s order minus them (`StreamMeshes`), so web-ifc never tessellates them — the expensive part; skipping in the callback only saved the copy-out. If the order probe cannot place every type, `StreamAllMeshes` runs and the callback drops them (same model). Files without them keep the plain `StreamAllMeshes` path, no probe. After the room pass: every in-scope one is noted `nonRenderable` (no `GetLine` per element — that cost more than it saved), then stub elements are appended — rooms without geometry, then the non-physical elements (props, storey, material, no meshes, empty box), in that order on both paths; a storey-scoped load keeps only the stubs on its storeys. Sharded loads: shard 0 does notes and stubs at global positions after the rooms; shards stream the order without them.
-- **Never clash:** `_ccIsNonPhysicalEl` in both sweeps (JS + WASM input), the local-engine payload and the snapshot context — so also when a source hands them geometry (GLB join strips it anyway; Revit drops grids by category; old caches). Rooms keep their own `includeSpaces` switch.
+- **Never clash:** `_ccIsNonPhysicalEl` in both sweeps (JS + WASM input) and the snapshot context — so also when a source hands them geometry (GLB join strips it anyway; Revit drops grids by category; old caches). Rooms keep their own `includeSpaces` switch.
 - **Visibility decision — kept hidden:** web-ifc 0.0.77 yields NO mesh for curve-based grids (`IfcGridAxis` polylines, FootPrint curve sets) or 2D annotations (polylines, text, fill areas) — measured on synthetic files — so "show grids as reference" needs a curve/line path neither loader has; the solids it does yield (3D annotation volumes, virtual boundaries) are not reference geometry worth drawing as building parts. Grids are read as data from their `IfcGridAxis` curves instead (§21.51).
 - **Geo cache `np:1`:** worker-written caches drew these elements and lacked the stubs; `_ccGeoCacheLacksSpaces` re-parses them once when the source IFC is stored. `_ccRestoredGeoMatchesCache` accepts a stub's empty (±Infinity) box.
 - **Found on the way:** the worker packed `props.typeId` in an `Int32Array`; IFC type codes reach 2^32, so IfcWall, IfcSpace, IfcVirtualElement … arrived negative. Now `Float64Array` (worker + shard merge); the differential harness compares every element's identity props, element order, stubs and the not-drawn report.
@@ -695,8 +695,7 @@ fail silently.
 | Port | App | Protocol | Client (this repo) | Server repo | Version contract |
 |---|---|---|---|---|---|
 | 19780 | Revit Connector | WebSocket + HTTP health GET / | `addons/revit-bridge.js` | ClashControlConnector | `EXPECTED_PROTOCOL_VERSION '1.0'`; semver handshake in status/pong, major mismatch hard-fails |
-| 19800 | Local clash engine | HTTP: GET /status, GET+POST /update, POST /detect | `addons/local-engine.js` | ClashControlEngine | version-agnostic; /status polled, version change forces reconnect |
-| 19801 | Local engine progress | WebSocket: progress/phase/complete | `addons/local-engine.js` | ClashControlEngine | optional — engine falls back to HTTP-only without websockets pkg |
+| 19800 | Local clash engine | HTTP: GET /status, POST /pair, GET+POST /update, POST /native/<session> | `addons/local-engine.js`, `addons/tauri-bridge.js` | ClashControlEngine | `/status` `native` must equal `NATIVE_API`; version change forces reconnect |
 | 19802 | Smart Bridge ↔ browser | WebSocket (tool relay) | `addons/smart-bridge.js` | this repo: `smart-bridge-server.js` (released as `bridge-v*`) | `bridge-version.json`; addon checks GitHub releases for updates |
 | 19803 | Smart Bridge chat/REST | HTTP: /chat, /llm/autodetect, /llm/config | `addons/smart-bridge.js`, Ask AI nudge | this repo: `smart-bridge-server.js` | /llm/autodetect 404 ⇒ pre-0.3.0 Connector, addon falls back to manual presets |
 | 49100–49115 | OpenAEC siblings (open-pointcloud-studio) | HTTP: /health probe, parallel port scan | `addons/openaec-bridge.js` | open-pointcloud-studio | `s.openaecBridge` state only; no UI consumer yet |
@@ -958,7 +957,7 @@ Every state key belongs to exactly one lifecycle, and lifecycle events only touc
 
 **Code reference:** `_ccFindModelByName`, `_ccFindModelVersionOf`; tests: `tests/model-new-version.test.js`, last step of `tests/browser/model-compare.mjs`.
 
-Same name (capitals, separators and "(1)" do not count), else at least half of the elements of the larger model shared by GlobalId, or 80% by type + box: the file replaces the loaded model as its next version, with the comparison. It used to need the exact name; anything else asked "Load anyway?" and loaded a second copy. An extract of a larger model stays separate. The GLB + IFC path follows the same rule.
+Same name (capitals, separators and "(1)" do not count), else at least half of the elements of the larger model shared by GlobalId, or 80% by type + box: the file replaces the loaded model as its next version, with the comparison. It used to need the exact name; anything else asked "Load anyway?" and loaded a second copy. An extract of a larger model stays separate. So does a copy of a building somewhere else: same GlobalIds, but the boxes of the two models do not touch (replacing it would lose the first). Files picked together never replace each other by content, only by name (`_together`). The GLB + IFC path follows the same rule.
 
 ### 21.70 Workers read the IFC from disk in blocks (2026-12-23)
 
@@ -976,9 +975,27 @@ A shard worker opens the `File` with `OpenModelFromCallback` + `FileReaderSync` 
 - **Headless:** `mcp-server.js --mcp --headless` starts bridge + invisible browser with `?connect=ai`. `open_model {path}`: the bridge offers that one file once at `/file/<random>`, to the paired page only.
 - **Ask AI:** the client no longer calls `/api/nl` (the endpoint stays for old clients). Without an AI the panel shows the connect card; the fixed offline commands still work from the palette. With a model behind the bridge (`/llm/health`) the panel is its chat.
 
-### 21.72 The installable clash engine stays, in Python (2026-12-23)
+### 21.72 One Rust clash core for browser, desktop app and installable engine (2026-12-23)
 
-`ClashControlEngine` (`addons/local-engine.js`, port 19800) was briefly removed on a branch and put back the same day: the owner finds it useful and very fast on a real PC. **Don't remove or rewrite it without asking.** The measurements against it came from a 4-core container (14,546 pairs: 44–92 s in Python, 0.08–0.17 s in Rust) and say nothing about a many-core workstation with numba installed.
+**Code reference:** `engine/src/refine.rs` (`narrow`), `engine/src/native.rs`, `_wkPair` / `_runJob` in `_ccNarrowWorkerMain`, `_ccJsMeshIntersectRef.records`, `addons/tauri-bridge.js`, `addons/local-engine.js`; tests: `refine-parity`, `narrow-worker`, `tauri-bridge`, `local-engine-units`, `tests/browser/office-clash-parity.mjs`.
+
+- **The installable engine (`ClashControlEngine`, port 19800) stays.** Owner's decision; don't remove it without asking. Its clash code is now this repo's `engine/` crate as a C library in the small Python shell (install, URL scheme, self-update). The Python kernel needed 44–92 s for 14,546 pairs in a 4-core container; the Rust one 0.08–0.17 s.
+- **A pair is judged completely in Rust:** hit, clearance, crossing or contact, nesting, depth, as one 17-float record (`_NP_REC`). Before, workers did the last three in JavaScript. In WASM bit-identical to the JavaScript; the workers and the native bridge compare whole records before they use it.
+- **Rules exist once, in `index.html`.** The engine used to have its own copy, with a gate for what it could not do. Now it gets pairs and returns records.
+- **More exact than the browser:** compiled natively, `limit()` in refine.rs allows more directions, checks and vertices per pair. A higher limit can only make a depth smaller, never change hit or distance. On Schependomlaan 128 of 36,152 records got a smaller depth against the old limits (for example 326 → 77 mm). The browser's `_CC_SAT_MAX_AXES` went from 32 to 128 for the same reason (that covers most of it).
+- **Transport.** One POST per 1,280 candidates, bodies as `Blob` (a 32 MB typed array takes Chrome 1 s, a Blob 0.08 s; Playwright's `route()` adds 0.8 s, so measure without it). Requests go in order; the next is written while the engine works. Shapes stay in the engine, by the identity of the triangle array.
+- **Hard-only runs use the workers from 800 pairs** (was 20,000): since a worker does the whole pair it pays there too.
+- **Measured** (4 cores, so 3 threads; whole run in the app, ms, hard only / with 50 mm clearance):
+
+| Model | Browser, old | Browser, new | Engine |
+|---|---|---|---|
+| Schependomlaan, 4,977 elements | | 644–766 / 609–652 | 305–314 / 471 |
+| generated, 2,316 very detailed elements | 1,080 / 977–1,208 | 472–532 / 525–674 | 436–583 / 489–508 |
+| generated, 21,982 elements | 720 / 1,271–1,360 | 524–640 / 908–995 | 475–695 / 757–955 |
+| the same, many very detailed | | 3,245–3,486 / 1,990–2,428 (hard only before the new threshold) | 1,263–1,529 / 1,434–1,903 |
+
+- The engine alone does the 395 MB of the last row in 4.7 s on 1 thread, 3.1 s on 2, 2.1 s on 3. Beyond 4 cores nothing was measured. What is left of a run is mostly the browser preparing triangles and making the list.
+- **No GPU.** WebGPU shaders have 32-bit floats only, so a GPU could at most discard pairs that the f64 code then checks again, and the shapes would have to be copied once more. No GPU was available to measure it.
 
 ### 21.73 Source files: stored as files, big ones read from disk (2026-12-23)
 

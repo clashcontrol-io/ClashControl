@@ -444,7 +444,6 @@
     "run.onlyChangedDesc": "前回実行時から変更のない要素をスキップ",
     "run.checkWithin": "内部をチェック",
     "run.ignoreOverlapsSmaller": "次より小さい重なりを無視",
-    "run.engineLocalHint": "ローカルサーバー · 正確なメッシュ交差判定",
     "run.engineWasm": "WASMエンジン",
     "run.engineWasmHint": "ハードウェアアクセラレーション · ブラウザ内",
     "run.engineBrowser": "ブラウザエンジン",

@@ -44,12 +44,22 @@ export class Engine {
      * seed_sq)`. `None` when either id is not registered.
      */
     min_distance_within(id_a: number, id_b: number, seed_sq: number): Float64Array | undefined;
+    /**
+     * Hit, clearance and refinement of one pair in one call: the JS worker's
+     * 17-float record (`refine::narrow`). `None` when an id is unknown.
+     */
+    narrow(id_a: number, id_b: number, flags: number, seed_sq: number): Float64Array | undefined;
     constructor();
     /**
      * Register (or replace) mesh `id`: copies `tris` (9 floats/triangle) and
      * builds its BVH with the same code the free functions use.
      */
     register(id: number, tris: Float32Array): void;
+    /**
+     * The element's boxes, `[engine-frame min xyz, max xyz, world min xyz,
+     * max xyz]`, needed by `narrow`. Returns whether `id` is registered.
+     */
+    set_boxes(id: number, boxes: Float64Array): boolean;
     /**
      * Total registered triangle floats (for the JS side's memory budget).
      */
@@ -157,8 +167,10 @@ export interface InitOutput {
     readonly engine_len: (a: number) => number;
     readonly engine_min_distance: (a: number, b: number, c: number, d: number) => void;
     readonly engine_min_distance_within: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly engine_narrow: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_new: () => number;
     readonly engine_register: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_set_boxes: (a: number, b: number, c: number, d: number) => number;
     readonly engine_total_floats: (a: number) => number;
     readonly engine_unregister: (a: number, b: number) => number;
     readonly mesh_intersect: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

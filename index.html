@@ -3342,7 +3342,7 @@ function startApp() {
           store.put(rec);
         };
         tx.oncomplete = function() { resolve(); };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     });
   }
@@ -3435,7 +3435,7 @@ function startApp() {
             _ccNoteFileSidecar(id, record);
           };
           tx.oncomplete = function() { resolve(); };
-          tx.onerror = function(e) { reject(e.target.error); };
+          tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
         });
       });
     }
@@ -3469,7 +3469,7 @@ function startApp() {
         var tx = db.transaction(IDB_STORE, 'readwrite');
         tx.objectStore(IDB_STORE).delete(id);
         tx.oncomplete = function() { resolve(); };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     }).catch(function(e) { console.warn('Failed to delete IFC from IndexedDB:', e); });
   }
@@ -3923,7 +3923,7 @@ function startApp() {
           var store = tx.objectStore(IDB_STORE);
           files.forEach(function(f){ store.delete(f.id); });
           tx.oncomplete = function(){ resolve(); };
-          tx.onerror = function(e){ reject(e.target.error); };
+          tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
         });
       });
     });
@@ -4019,7 +4019,7 @@ function startApp() {
         tx.oncomplete = function() {
           resolve(header && header._ccPages ? window._ccStorageCore.assembleProjectRecord(header, pages) : header);
         };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     }).catch(function(e) { console.warn('Failed to load project data:', e); return null; });
   }
@@ -4051,7 +4051,7 @@ function startApp() {
         tx.objectStore(IDB_GEOCACHE).delete(key);
         if (db.objectStoreNames.contains(IDB_GEOOK)) tx.objectStore(IDB_GEOOK).delete(key);
         tx.oncomplete = function() { resolve(); };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     }).catch(function(e) { console.warn('Failed to delete geo cache:', e); });
   }
@@ -4192,7 +4192,7 @@ function startApp() {
           tx.objectStore(IDB_GEOCACHE).put(record);
           if (candidate && db.objectStoreNames.contains(IDB_GEOOK)) tx.objectStore(IDB_GEOOK).put({id:cacheKey, ok:verdict, savedAt:record.savedAt});
           tx.oncomplete = function() { resolve(); };
-          tx.onerror = function(e) { reject(e.target.error); };
+          tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
         });
       });
     }
@@ -4243,7 +4243,7 @@ function startApp() {
         var store = tx.objectStore(IDB_GEOCACHE), okSt = db.objectStoreNames.contains(IDB_GEOOK) ? tx.objectStore(IDB_GEOOK) : null;
         keys.forEach(function(key){ store.delete(key); if (okSt) okSt.delete(key); });
         tx.oncomplete = function() { resolve(); };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     }).catch(function(e) { console.warn('Failed to delete geo cache:', e); });
   }
@@ -4327,7 +4327,7 @@ function startApp() {
             tx2.oncomplete = function() { resolve(out); };
             tx2.onerror = function() { resolve(out); };
           };
-          tx.onerror = function() { resolve([]); };
+          tx.onerror = tx.onabort = function() { resolve([]); };
         } catch (e) { resolve([]); }
       });
     }
@@ -4395,7 +4395,7 @@ function startApp() {
         tx.objectStore(IDB_GEOCACHE).clear();
         if (db.objectStoreNames.contains(IDB_GEOOK)) tx.objectStore(IDB_GEOOK).clear();
         tx.oncomplete = function() { resolve(); };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     }).catch(function(e) { console.warn('Failed to clear geo cache:', e); });
   };
@@ -4965,7 +4965,7 @@ function startApp() {
         st.delete(IDBKeyRange.bound([pid], [pid, []]));
         if (_ccProjPageMemo && _ccProjPageMemo.pid === pid) _ccProjPageMemo = null;
         tx.oncomplete = function() { resolve(); };
-        tx.onerror = function(e) { reject(e.target.error); };
+        tx.onerror = tx.onabort = function(e) { reject(e.target.error); };
       });
     }).catch(function(e) { console.warn('Failed to delete project data:', e); });
   }
@@ -9772,54 +9772,11 @@ function startApp() {
   }
   // Stamps the human default title ("Supply duct L0 through Corridor wall L0 —
   // opening too small") on a clash unless an AI/user title owns it. Shared
-  // implementation: clash-classification-core.js (also used by the local engine).
+  // implementation: clash-classification-core.js.
   function _ccApplyDefaultTitle(c) {
     var core = window._ccClashClassificationCore;
     if (core && typeof core.applyDefaultTitle === 'function') core.applyDefaultTitle(c);
     return c;
-  }
-  // Results that did not come from the browser engine's clash-object builder
-  // (the local engine) get the same contact classification + role + opening
-  // annotations after the fact.
-  function _ccAnnotateClashes(clashes, models) {
-    if (!clashes || !clashes.length) return;
-    var _pIdx = null, _rIdx = typeof _ccRoleIndex === 'function' ? _ccRoleIndex(models) : null;
-    try { _pIdx = _ccBuildProvisionIndex(models, _rIdx); } catch (e) { _pIdx = null; }
-    var byModel = {};
-    (models || []).forEach(function(m) {
-      var map = {};
-      (m.elements || []).forEach(function(el) { map[el.expressId] = el; });
-      byModel[m.id] = { m: m, els: map };
-    });
-    clashes.forEach(function(c) {
-      var a = byModel[c.modelAId], b = byModel[c.modelBId];
-      var eA = a && a.els[c.elemA], eB = b && b.els[c.elemB];
-      if (!eA || !eB) return;
-      // Same crossing-vs-contact rule as the browser engine (_ccTouchVerdict):
-      // the local engine reports every surface hit as hard and every touch as
-      // a 0 mm clearance; a touch is a 'contact', never a hard/soft clash.
-      if ((c.type === 'hard' || (c.type === 'soft' && c.distance === 0)) && eA.meshes && eB.meshes) {
-        var _v = null;
-        try { _v = _ccTouchVerdict(eA, eB); } catch (e) { _v = null; }
-        if (_v === 'contact') { c.type = 'contact'; c.distance = 0; c.clearanceMm = 0; }
-      }
-      if (c.roleA === undefined) c.roleA = _ccRoleOfElement(eA, a.m);
-      if (c.roleB === undefined) c.roleB = _ccRoleOfElement(eB, b.m);
-      if ((c.type === 'hard' || c.type === 'soft') && c.opening === undefined) {
-        var st = null;
-        try { st = _ccOpeningStatusForPair(eA, eB, c.type); } catch (e) { st = null; }
-        if (st) c.opening = st;
-      }
-      if ((c.type === 'hard' || c.type === 'soft') && c.provision === undefined) {
-        var pst = null;
-        try { pst = _ccProvisionStatusForPair(eA, a.m, eB, b.m, c.type, _pIdx, _rIdx); } catch (e) { pst = null; }
-        if (pst) c.provision = pst;
-      }
-      if (c.roleGroup === undefined && _rIdx && typeof _ccClashRoleGroup === 'function') { var _rg = _ccClashRoleGroup(eA, eB, _rIdx); if (_rg) c.roleGroup = _rg; }
-      // Roles + opening are now known: regenerate the default title so a
-      // local-engine clash is titled exactly like the browser engine's.
-      _ccApplyDefaultTitle(c);
-    });
   }
   // ── Intersection exceptions + "A requires B" (clash-exceptions-core.js) ──
   // Post-classification on the run's final clash list, after every engine
@@ -11414,7 +11371,7 @@ function startApp() {
   //   bit3 contained (point cx,cy,cz), bit4 depth done (NaN = null).
   //   Elements stay cached across jobs until dropped.
   function _ccNarrowWorkerMain() {
-    var _wasm = null, _eng = null, _within = false, _flatOk = false;
+    var _wasm = null, _eng = null, _within = false, _flatOk = false, _whole = false;
     var _els = new Map();
     function _post(msg, xfer) { self.postMessage(msg, xfer || []); }
     function _boxTris(x0, x1, y0, y1, z0, z1) {
@@ -11473,7 +11430,7 @@ function startApp() {
           }
         }
         if (eng) { try { eng.clear(); } catch (e1) {} }
-        return { ok: true, engine: eng, flat: !!(eng && flat) };
+        return { ok: true, engine: eng, flat: !!(eng && flat), cases: cases };
       } catch (e) {
         try { if (eng) eng.free(); } catch (e2) {}
         return { ok: false, engine: null };
@@ -11486,8 +11443,8 @@ function startApp() {
       p.then(function(mod) {
         return mod.default({ module_or_path: d.wasmBin }).then(function() {
           var chk = _selfCheck(mod, !!d.useEngine);
-          if (chk.ok) { _wasm = mod; _eng = chk.engine || null; _within = typeof mod.mesh_min_distance_within === 'function'; _flatOk = !!chk.flat; }
-          _post({ t: 'ready', wasm: !!chk.ok, engine: !!_eng, err: chk.ok ? null : 'worker self-check failed' });
+          if (chk.ok) { _wasm = mod; _eng = chk.engine || null; _within = typeof mod.mesh_min_distance_within === 'function'; _flatOk = !!chk.flat; try { _whole = _wholeOk(chk.cases); } catch (e) { _whole = false; } }
+          _post({ t: 'ready', wasm: !!chk.ok, engine: !!_eng, whole: _whole, err: chk.ok ? null : 'worker self-check failed' });
         });
       }).catch(function(e) {
         _wasm = null; _eng = null;
@@ -11506,7 +11463,35 @@ function startApp() {
       catch (e) { return null; }
     };
     function _reg(E) {
-      if (!E.reg) { _eng.register(E.id, E.tris); E.reg = true; }
+      if (E.reg) return;
+      _eng.register(E.id, E.tris); E.reg = true;
+      if (_whole) { var f = E.fbox, w = E.box; _eng.set_boxes(E.id, new Float64Array([f.min.x, f.min.y, f.min.z, f.max.x, f.max.y, f.max.z, w.min.x, w.min.y, w.min.z, w.max.x, w.max.y, w.max.z])); }
+    }
+    function _wkEl(id, tris, bx, wb) {
+      return { id: id, tris: tris, bvh: undefined, reg: false, _topo: undefined,
+        fbox: { min: { x: bx[0], y: bx[1], z: bx[2] }, max: { x: bx[3], y: bx[4], z: bx[5] } },
+        box: { min: { x: wb[0], y: wb[1], z: wb[2] }, max: { x: wb[3], y: wb[4], z: wb[5] } } };
+    }
+    // Engine.narrow does the whole pair in one call; trusted only after it
+    // gave this script's own record on the self-check shapes.
+    function _wholeOk(cases) {
+      if (!_eng || typeof _eng.narrow !== 'function') return false;
+      var eng = _eng, wasm = _wasm, ok = true, tm = [0, 0, 0];
+      cases.forEach(function(c, i) {
+        var els = c.map(function(t, k) {
+          var b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+          for (var q = 0; q < t.length; q++) { b[q % 3] = Math.min(b[q % 3], t[q]); b[3 + q % 3] = Math.max(b[3 + q % 3], t[q]); }
+          return _wkEl(i * 2 + k + 1, t, b, b);
+        });
+        _eng = eng; _whole = true; _reg(els[0]); _reg(els[1]);
+        [[7, Infinity], [6, 0.01], [5, Infinity]].forEach(function(f) {
+          var want = new Float64Array(_NP_REC);
+          _eng = _wasm = null; _wkPair(els[0], els[1], f[0], f[1], want, 0, tm);
+          ok = ok && _same(eng.narrow(els[0].id, els[1].id, f[0], f[1]), want);
+        });
+      });
+      _eng = eng; _wasm = wasm; _eng.clear();
+      return ok;
     }
     function _wkHard(A, B) {
       if (!A.tris.length || !B.tris.length) return false;
@@ -11582,8 +11567,24 @@ function startApp() {
       if (wantDepth) { var dp = _estimatePenetrationDepthM(A, B); res[o + 13] = dp == null ? NaN : dp; rf |= 16; }
       res[o + 12] = rf;
     }
+    // One pair, step by step (the record layout above).
+    function _wkPair(A, B, fl, seedSq, res, o, tm) {
+      var st = 0, hard = false, out = [0, 0, 0, 0, 0, 0], j, t0 = performance.now(), t1;
+      if (fl & 1) {
+        hard = _wkHard(A, B); st |= 1;
+        if (hard) { st |= 2; res[o + 1] = hard[0]; res[o + 2] = hard[1]; res[o + 3] = hard[2]; res[o + 4] = hard[3]; }
+      }
+      t1 = performance.now(); tm[0] += t1 - t0;
+      if ((fl & 2) && !hard) {
+        res[o + 5] = _wkSoft(A, B, out, seedSq); st |= 4;
+        for (j = 0; j < 6; j++) res[o + 6 + j] = out[j];
+      }
+      t0 = performance.now(); tm[1] += t0 - t1;
+      res[o] = st;
+      if (fl & 4) { _wkRefine(A, B, fl, hard, (st & 4) ? res[o + 5] : Infinity, res, o); tm[2] += performance.now() - t0; }
+    }
     function _runJob(d) {
-      var i, j;
+      var i;
       if (d.drop) for (i = 0; i < d.drop.length; i++) {
         var old = _els.get(d.drop[i]);
         if (old) {
@@ -11592,31 +11593,23 @@ function startApp() {
         }
       }
       if (d.add) for (i = 0; i < d.add.length; i++) {
-        var a = d.add[i], bx = a.box, wb = a.wbox || a.box;
-        _els.set(a.id, { id: a.id, tris: a.tris, bvh: undefined, reg: false, _topo: undefined,
-          fbox: { min: { x: bx[0], y: bx[1], z: bx[2] }, max: { x: bx[3], y: bx[4], z: bx[5] } },
-          box: { min: { x: wb[0], y: wb[1], z: wb[2] }, max: { x: wb[3], y: wb[4], z: wb[5] } } });
+        var a = d.add[i];
+        _els.set(a.id, _wkEl(a.id, a.tris, a.box, a.wbox || a.box));
       }
       var pairs = d.pairs, m = pairs.length / 3, R = _NP_REC;
-      var res = new Float64Array(m * R), out = [0, 0, 0, 0, 0, 0];
-      var tm = [0, 0, 0], t0, t1; // ms in hard / clearance / refinement (diagnostics only)
+      var res = new Float64Array(m * R);
+      var tm = [0, 0, 0], rec, t0; // ms in hard (or whole pair) / clearance / refinement (diagnostics only)
       for (i = 0; i < m; i++) {
-        var A = _els.get(pairs[i * 3]), B = _els.get(pairs[i * 3 + 1]), fl = pairs[i * 3 + 2], o = i * R;
+        var A = _els.get(pairs[i * 3]), B = _els.get(pairs[i * 3 + 1]), fl = pairs[i * 3 + 2], sq = d.seeds ? d.seeds[i] : d.seedSq;
         if (!A || !B) throw new Error('element not cached in worker');
-        var st = 0, hard = false;
-        t0 = performance.now();
-        if (fl & 1) {
-          hard = _wkHard(A, B); st |= 1;
-          if (hard) { st |= 2; res[o + 1] = hard[0]; res[o + 2] = hard[1]; res[o + 3] = hard[2]; res[o + 4] = hard[3]; }
+        if (_whole && _eng) {
+          t0 = performance.now();
+          try { _reg(A); _reg(B); rec = _eng.narrow(A.id, B.id, fl, sq > 0 ? sq : Infinity); }
+          catch (e) { rec = null; _eng = null; }
+          tm[0] += performance.now() - t0;
+          if (rec && rec[0]) { res.set(rec, i * R); continue; }
         }
-        t1 = performance.now(); tm[0] += t1 - t0;
-        if ((fl & 2) && !hard) {
-          res[o + 5] = _wkSoft(A, B, out, d.seeds ? d.seeds[i] : d.seedSq); st |= 4;
-          for (j = 0; j < 6; j++) res[o + 6 + j] = out[j];
-        }
-        t0 = performance.now(); tm[1] += t0 - t1;
-        res[o] = st;
-        if (fl & 4) { _wkRefine(A, B, fl, hard, (st & 4) ? res[o + 5] : Infinity, res, o); tm[2] += performance.now() - t0; }
+        _wkPair(A, B, fl, sq, res, i * R, tm);
       }
       _post({ t: 'result', id: d.id, res: res, tm: tm }, [res.buffer]);
     }
@@ -11671,6 +11664,24 @@ function startApp() {
     },
     // The JS BVH of tris in the Engine.bvh_flat layout (the addon's export check).
     bvhFlat: function(tris) { var b = _buildBVHForTris(tris); return b ? _ccBvhFlatten(b) : []; },
+    // Whole worker records (_NP_REC floats a pair) by this file's JavaScript
+    // alone, in a worker of its own: what an engine must reproduce.
+    // els: [{tris, boxes: frame box + world box}], idx: two indexes into els per pair.
+    records: function(els, idx, flags, seeds) {
+      return new Promise(function(yes, no) {
+        var url = URL.createObjectURL(new Blob([_ccBuildNarrowWorkerSource()], { type: 'application/javascript' })), w = new Worker(url);
+        function end(f, v) { w.terminate(); URL.revokeObjectURL(url); f(v); }
+        w.onerror = function(e) { end(no, new Error('reference worker: ' + (e && e.message))); };
+        w.onmessage = function(ev) {
+          var d = ev.data, pairs = new Int32Array(flags.length * 3);
+          if (d.t !== 'ready') { if (d.t === 'result') end(yes, d.res); else end(no, new Error(d.msg)); return; }
+          flags.forEach(function(f, i) { pairs.set([idx[2 * i], idx[2 * i + 1], f], 3 * i); });
+          w.postMessage({ t: 'job', id: 1, pairs: pairs, seeds: new Float64Array(seeds),
+            add: els.map(function(e, i) { return { id: i, tris: e.tris, box: e.boxes.slice(0, 6), wbox: e.boxes.slice(6) }; }) });
+        };
+        w.postMessage({ t: 'init' });
+      });
+    },
     // The seed the clearance path uses for a tolerance (metres).
     seedSq: function(thresholdM) { return _ccMinDistSeedSq(thresholdM); }
   };
@@ -11783,7 +11794,7 @@ function startApp() {
   //  the clearance search with it.)
   var _CC_CONTACT_TOL_REL = 4.8e-7;
   var _CC_REFINE_MAX_VERTS = 4096;   // vertex-inside samples per side (strided above this)
-  var _CC_SAT_MAX_AXES = 32;         // distinct face normals per mesh used by the depth SAT
+  var _CC_SAT_MAX_AXES = 128;        // distinct face normals per mesh used by the depth (32 left depths up to 4x too large on curved shapes)
 
   // Clearance comparisons allow 1 pm of slack for the f64 rounding of the
   // computed distance, so an exact gap of exactly the tolerance is reported
@@ -12221,7 +12232,7 @@ function startApp() {
   }
   // ── Penetration depth (E6) ──────────────────────────────────────────
   // Separating-axis estimate of the minimum translation distance: over the
-  // three box axes and the (up to 32, largest-area-first) distinct face
+  // three box axes and the (up to _CC_SAT_MAX_AXES, largest-area-first) distinct face
   // normals of both meshes, the smallest projection overlap
   // min(maxA-minB, maxB-minA). Moving one element by that amount along that
   // axis makes the projections disjoint, so the meshes are separated: the
@@ -13030,14 +13041,11 @@ function startApp() {
   // {minCandidates, disabled, forceJs, maxWorkers, last (stats of the last run)}.
   // minCandidates: engage threshold when the run does min-distance (clearance)
   // tests — the expensive kind (measured ~1.9x over the cached engine on 3
-  // workers). minCandidatesHardOnly: hard-only runs only offload the cheap
-  // hit/miss test (pen-depth, clash building and merging stay on the main
-  // thread), so they need a much larger run before worker start-up + buffer
-  // copies pay off.
+  // workers; hard-only runs gain as much since a worker does the whole pair).
   // earlyMinElements: on a first run (no smart re-run memo) with at least
   // this many elements in scope the pool is started before the broad phase
   // (see _npEarly in _detectClashesCore); 0 = off.
-  var _ccNarrowPoolCfg = window._ccNarrowPool = { earlyMinElements: 3000, minCandidates: 800, minCandidatesHardOnly: 20000, nativeMinCandidates: 400, disabled: false, forceJs: false, maxWorkers: 0, last: null };
+  var _ccNarrowPoolCfg = window._ccNarrowPool = { earlyMinElements: 3000, minCandidates: 800, nativeMinCandidates: 400, disabled: false, forceJs: false, maxWorkers: 0, last: null };
   var _NP_JOB_PAIRS = 10;                    // pairs per worker job (small, so element affinity keeps neighbourhoods on one worker)
   var _NP_PICK_SCAN = 64;                    // queued jobs a free worker scores for affinity
   var _NP_SLOT_DEPTH = 2;                    // jobs posted ahead per worker (see pump)
@@ -13054,7 +13062,7 @@ function startApp() {
     return Math.max(0, n);
   }
   // Returns null when the pool may be used, else a short reason string.
-  // Native (Tauri desktop) engine published by addons/tauri-bridge.js after its
+  // Native engine (desktop app or local engine) published by addons/tauri-bridge.js after its
   // JS-reference self-check; replaces the Web Worker pool when present.
   function _ccNativeNarrowAvailable() {
     return !_ccNarrowPoolCfg.forceJs && !!window._ccNativeNarrow && typeof window._ccNativeNarrow.createPool === 'function';
@@ -13071,7 +13079,7 @@ function startApp() {
       var _pm = performance.memory;
       if (_pm && _pm.jsHeapSizeLimit && _pm.usedJSHeapSize / _pm.jsHeapSizeLimit > 0.7) return 'memory-pressure';
     } catch (e) {}
-    if (totalCandidates < (softIncluded ? cfg.minCandidates : cfg.minCandidatesHardOnly)) return 'too-few-candidates';
+    if (totalCandidates < cfg.minCandidates) return 'too-few-candidates';
     if (_ccNarrowPoolWorkerCount() < 1) return 'no-spare-cores';
     return null;
   }
@@ -13093,7 +13101,7 @@ function startApp() {
     if (_ccNativeNarrowAvailable()) {
       var _natPool = null;
       try {
-        _natPool = window._ccNativeNarrow.createPool({ getWorldTris: _getWorldTris, getBox: _ccFrameBox, postProcess: _postProcessIntersectPoints, margin: _MI_MARGIN, seedSq: seedSq });
+        _natPool = window._ccNativeNarrow.createPool({ getWorldTris: _getWorldTris, getBox: _ccFrameBox, seedSq: seedSq });
       } catch (e) { _natPool = null; }
       if (_natPool) { _activeNarrowPool = _natPool; return _natPool; }
       // native unavailable for this run -> fall through to the Web Worker pool
@@ -13421,36 +13429,7 @@ function startApp() {
       var ids = {}; _ccResolveModelScope(models, rules.modelA).concat(_ccResolveModelScope(models, rules.modelB)).forEach(function(m){ ids[m.id] = m; });
       return Object.keys(ids).map(function(k){ return ids[k]; });
     })());
-    var useLocal = state && state.localEngine && state.localEngine.active && state.localEngine.available && window._detectOnLocalEngine;
-    // Capability gate: the local engine silently ignores several rule
-    // fields (see addons/local-engine.js wire-contract note). Refuse the
-    // local-engine path outright for rules it can't honor and can't be
-    // corrected client-side, rather than let it return under-filtered
-    // "faster" results without saying so.
-    if (useLocal && typeof window._ccLocalEngineCanHandle === 'function') {
-      var _leCap = window._ccLocalEngineCanHandle(rules, models);
-      if (!_leCap.ok) {
-        useLocal = false;
-        if (window._ccToast) window._ccToast(_cc_t('toast.usingBrowserEngineLocalEngine','Using browser engine — local engine can’t honor this ruleset ({reason})',{reason:_leCap.reason}), 'info');
-        else console.log('[Detection] Local engine skipped: ' + _leCap.reason);
-      }
-    }
-    var work;
-    if (useLocal) {
-      // A local-engine run doesn't feed the smart re-run memo, so the browser
-      // baseline can no longer be trusted to describe the current models.
-      _ccRunMemo = null;
-      work = window._detectOnLocalEngine(models, rules, onProgress).then(function(result) {
-        if (result !== null && gen === _ccDetectGeneration) {
-          try { _ccAnnotateClashes(result, models); } catch (e) { console.warn('[Detect] clash annotation failed:', e); }
-          return result;
-        }
-        // Fallback to browser engine
-        return _browserDetect(models, rules, onProgress, gen);
-      });
-    } else {
-      work = _browserDetect(models, rules, onProgress, gen);
-    }
+    var work = _browserDetect(models, rules, onProgress, gen);
     // Always resolve to a definitively outcome-tagged result — regardless of
     // the concurrencyV2 migration flag. Before this fix, the normalization
     // below (and the coordinator's stale-generation check) only ran when a
@@ -13518,12 +13497,8 @@ function startApp() {
     } catch(e) {}
   }
   // Resolve a model-scope selector (modelA/modelB) to the concrete list of
-  // models it selects. This is the single source of truth for scope semantics —
-  // the browser engine's own `pick()` (below) delegates here, and the local
-  // engine addon calls it via `window._ccResolveModelScope` so a scoped run
-  // resolves identically on both engines (the local engine only understands
-  // 'all' or an exact model id, so the addon uses this to decide whether a
-  // scope is expressible locally or must fall back — see local-engine.js).
+  // models it selects. The single source of truth for scope semantics: `pick()`
+  // in the detection core (below) and the run's coverage both use it.
   function _ccResolveModelScope(models, id) {
     models = models || [];
     if (id === 'all') return models;
@@ -13704,9 +13679,8 @@ function startApp() {
       } catch(e) {}
     }
     _phase('Preparing geometry');
-    // Delegates to the hoisted `_ccResolveModelScope` (single source of truth,
-    // also used by the local-engine addon) so the browser and local engines
-    // resolve modelA/modelB scopes identically. The orchestrator only ever sees
+    // Delegates to the hoisted `_ccResolveModelScope` (single source of truth).
+    // The orchestrator only ever sees
     // model NAMES (get_status/get_clashes never expose the internal UUID id), so
     // a scoped run_detection passes a name — name/rawName/substring resolution
     // lives in _ccResolveModelScope.
@@ -13791,9 +13765,8 @@ function startApp() {
     function _bboxMm(sz) {
       return {dx:Math.round(sz.x*1000*10)/10, dy:Math.round(sz.y*1000*10)/10, dz:Math.round(sz.z*1000*10)/10};
     }
-    // Type-label / default-title logic lives in clash-classification-core.js
-    // (shared with addons/local-engine.js so both engines title a pair
-    // identically). The fallbacks only cover the core script failing to load.
+    // Type-label / default-title logic lives in clash-classification-core.js.
+    // The fallbacks only cover the core script failing to load.
     function _niceTypeLabel(t) {
       var core = window._ccClashClassificationCore;
       if (core && typeof core.niceTypeLabel === 'function') return core.niceTypeLabel(t);
@@ -15061,8 +15034,7 @@ function startApp() {
   // Run-scope coverage (CLAUDE.md Item 2, tightened R3 follow-up): the A-
   // and B-side model ids a specific detection rule set (modelA/modelB)
   // could actually examine, via _ccResolveModelScope — the single source
-  // of truth for scope resolution, also consulted by the local-engine
-  // adapter. Returns {a, b} (kept SEPARATE, not merged into one set) so the
+  // of truth for scope resolution. Returns {a, b} (kept SEPARATE, not merged into one set) so the
   // reconciliation wrapper below can check whether a prior clash's pair
   // could actually have been FORMED by this run's A/B grouping, not just
   // "both endpoints somewhere in the combined scope" — merging into one
@@ -23752,7 +23724,7 @@ function startApp() {
             try {
               var tx = db.transaction('snapshots', 'readwrite'), st = tx.objectStore('snapshots');
               keys.forEach(function(k) { st.delete(k); });
-              tx.oncomplete = function() { resolve(); }; tx.onerror = function() { resolve(); };
+              tx.oncomplete = function() { resolve(); }; tx.onerror = tx.onabort = function() { resolve(); };
             } catch (_) { resolve(); }
           });
         });
@@ -27769,14 +27741,17 @@ function startApp() {
   // at least half of the elements of the LARGER of the two are the same ones
   // (IFC GlobalId, or type + box for exports that renew their GlobalIds). An
   // extract of a bigger model (one trade, one storey, only the fire walls)
-  // stays a model of its own, and so does another discipline on the same spot.
+  // stays a model of its own, and so do another discipline on the same spot and
+  // a copy of the building somewhere else (same GlobalIds, boxes apart).
   function _ccFindModelByName(name, models) {
     // "Fire Walls", "fire_walls" and "fire-walls (1)" are one file name.
     function norm(n) { return String(n || '').toLowerCase().replace(/\s*\(\d+\)$/, '').replace(/[\s_-]+/g, ' ').trim(); }
     var key = norm(name);
     return models.find(function(m) { return m.name === name; }) || (key && models.find(function(m) { return norm(m.name) === key; })) || null;
   }
-  function _ccFindModelVersionOf(name, elements, models) {
+  // together: ids of the models of the same load, which the user picked as
+  // separate files; only the name can make one of those a version.
+  function _ccFindModelVersionOf(name, elements, models, together) {
     var byName = _ccFindModelByName(name, models);
     if (byName) return byName;
     function keys(els, box) {
@@ -27794,13 +27769,24 @@ function startApp() {
       if (max && Math.min(a.size, b.size) >= max / 2) a.forEach(function(k) { if (b.has(k)) n++; });
       return max ? n / max : 0;
     }
+    function apart(a, b) {
+      a = extent(a); b = extent(b);
+      return [0, 1, 2].some(function(i) { return a[i] > b[i + 3] || b[i] > a[i + 3]; });
+    }
+    function extent(els) {
+      var e = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      els.forEach(function(el) {
+        if (el.box) ['x', 'y', 'z'].forEach(function(k, i) { e[i] = Math.min(e[i], el.box.min[k]); e[i + 3] = Math.max(e[i + 3], el.box.max[k]); });
+      });
+      return e[0] <= e[3] ? e : [-Infinity, -Infinity, -Infinity, Infinity, Infinity, Infinity]; // no geometry: decides nothing
+    }
     var mine = [keys(elements, false), keys(elements, true)], best = null, bestShare = 0;
     models.forEach(function(m) {
       var els = m.elements || [];
-      if (!els.length) return;
+      if (!els.length || (together && together.has(m.id))) return;
       var v = share(mine[0], keys(els, false));
       if (v < 0.5) { v = share(mine[1], keys(els, true)); if (v < 0.8) v = 0; }
-      if (v > bestShare) { bestShare = v; best = m; }
+      if (v > bestShare && !apart(elements, els)) { bestShare = v; best = m; }
     });
     return best;
   }
@@ -28009,7 +27995,7 @@ function startApp() {
     var e = _ccRunRoleIdx && _ccRunRoleIdx.byEl.get(el);
     return !!(e && e.group !== 'space' && _ccDisciplineCore.roleChoice(e.group, rules) === 'exclude');
   }
-  window._ccRoleExcluded = _ccRoleExcluded; // local-engine payload filter (same rule as the sweeps)
+  window._ccRoleExcluded = _ccRoleExcluded; // the rule of the sweeps, for tests
   // Excluded element counts per group (reported with the result; never silent).
   function _ccRoleExclusions(idx, rules, models) {
     var out = {}, any = false;
@@ -28773,7 +28759,7 @@ function startApp() {
       // one promise per IFC model that settles when its lazy props landed.
       var _autoRr = {replaced:0, loaded:0, partial:false, props:[]};
       var chain = Promise.resolve();
-      var totalIfc = 0, doneIfc = 0;
+      var totalIfc = 0, doneIfc = 0, _together = new Set();
       var _batchMeta = {files:files.length, delayMs:0};
       var _loadBatch = loadCoordinatorRef.current ? loadCoordinatorRef.current.begin(_batchMeta) : null;
       if (_loadBatch) {
@@ -28891,13 +28877,14 @@ function startApp() {
                     console.groupEnd();
                   }());
                   consoleElementProfile(base, _loadType, result.elements);
-                  var existing = _ccFindModelVersionOf(base, result.elements, (window._ccLatestState||{}).models || s.models);
+                  var existing = _ccFindModelVersionOf(base, result.elements, (window._ccLatestState||{}).models || s.models, _together);
                   var disc = _ccClassifyLoadedResult(result, base);
                   var dObj = DISC.find(function(x){return x.id===disc;});
                   var fields = Object.assign({id:existing ? existing.id : uid(), name:base, discipline:disc, color:dObj ? dObj.c : DISC[0].c, visible:true, _version:1,
                     meshes:result.meshes, elements:result.elements, storeys:result.storeys||[],
                     storeyData:result.storeyData||[], spatialHierarchy:result.spatialHierarchy||{},
                     relatedPairs:result.relatedPairs||{}, stats:result.stats}, _ccSemanticModelFields(result));
+                  _together.add(fields.id);
                   if (existing) {
                     _ccToastNewVersion(existing, base);
                     d({t:A.REPLACE_MODEL, id:existing.id, v:Object.assign(fields, {discipline:existing.discipline||disc, color:existing.color||fields.color,
@@ -29216,7 +29203,7 @@ function startApp() {
                     }
                   };
                   tx.oncomplete = function() { res(); };
-                  tx.onerror = function(e) { rej(e.target.error); };
+                  tx.onerror = tx.onabort = function(e) { rej(e.target.error); };
                 });
               }).catch(function(e) { console.warn('[Sidecar] IndexedDB save failed:', e); });
             }).catch(function(er) {
@@ -29323,7 +29310,7 @@ function startApp() {
               var fSize = result.stats ? result.stats.fileSize : f.size;
               var baseName = f.name.replace(/\.ifc$/i,'');
               var _liveModels = (window._ccLatestState||{}).models || s.models;
-              var existing = _ccFindModelVersionOf(baseName, result.elements, _liveModels);
+              var existing = _ccFindModelVersionOf(baseName, result.elements, _liveModels, _together);
               var modelId;
               if (existing) {
                 modelId = existing.id;
@@ -29347,6 +29334,7 @@ function startApp() {
                 modelId = uid();
                 d({t:A.ADD_MODEL, v:Object.assign({id:modelId, name:baseName, discipline:disc, color:col, visible:true, _version:1, meshes:result.meshes, elements:result.elements, storeys:result.storeys||[], storeyData:result.storeyData||[], spatialHierarchy:result.spatialHierarchy||{}, relatedPairs:result.relatedPairs||{}, stats:result.stats||{fileSize:fSize}}, _ccSemanticModelFields(result))});
               }
+              _together.add(modelId);
               job.committed(modelId, result.elements);
               if (existing) _autoRr.replaced++; else _autoRr.loaded++;
               if (result.stats && result.stats.loadedScope) _autoRr.partial = true;
@@ -32494,9 +32482,9 @@ function startApp() {
             var le = s.localEngine || {};
             var we = s.wasmEngine || {};
             var engineLabel, engineDot, engineHint, onClickEngine;
-            if (le.active && le.available) {
+            if (le.active && le.available && !le.outdated) {
               engineLabel = 'ClashControlEngine'; engineDot = 'var(--color-success)';
-              engineHint = _cc_t('run.engineLocalHint','Local server · exact mesh intersection');
+              engineHint = _cc_t('run.engineLocalHint','All processor cores · more exact depth');
               onClickEngine = function(){ try{ if(window._ccDeactivateAddon) window._ccDeactivateAddon('local-engine'); }catch(e){} };
             } else if (window._ccNativeNarrow) {
               engineLabel = _cc_t('run.engineNative','Native engine'); engineDot = 'var(--color-success)';
@@ -52021,7 +52009,7 @@ function startApp() {
           ${(function(){
             var le=s.localEngine||{}, we=s.wasmEngine||{};
             var lbl, dot, hint, click;
-            if(le.active && le.available){ lbl=_cc_t('engine.local','Local'); dot='var(--color-success)'; hint=_cc_t('engine.localTip','Local engine on this computer (faster on large models). Click to use the browser engine.'); click=function(){if(window._ccDeactivateAddon)window._ccDeactivateAddon('local-engine');}; }
+            if(le.active && le.available && !le.outdated){ lbl=_cc_t('engine.local','Local'); dot='var(--color-success)'; hint=_cc_t('engine.localTip','Local engine on this computer. It finds the same clashes, with a more exact depth on detailed shapes. Click to use the browser engine.'); click=function(){if(window._ccDeactivateAddon)window._ccDeactivateAddon('local-engine');}; }
             else if(we.active){ lbl=_cc_t('engine.fast','Fast'); dot='var(--color-success)'; hint=_cc_t('engine.fastTip','Accelerated engine in the browser. Click to try the local engine.'); click=function(){if(window._ccActivateAddon)window._ccActivateAddon('local-engine');}; }
             else { lbl=_cc_t('engine.browser','Browser'); dot='var(--text-faint)'; hint=_cc_t('engine.browserTip','Built-in engine. Click to use the local engine (needs the ClashControl Engine app running).'); click=function(){if(window._ccActivateAddon)window._ccActivateAddon('local-engine');}; }
             return html`<button onClick=${click} title=${hint} aria-label=${_cc_t('topToolbar.engine','Engine') + ': ' + lbl}

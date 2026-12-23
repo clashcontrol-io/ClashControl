@@ -43,7 +43,7 @@ function refFaceAxes(topo) {
   }
   const list = Array.from(acc.values());
   list.sort((p, q) => q[3] - p[3]);
-  return list.slice(0, 32);
+  return list.slice(0, 128);
 }
 function refDepth(tA, tB) {
   if (!tA.nv || !tB.nv) return null;

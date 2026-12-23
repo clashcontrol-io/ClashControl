@@ -4,13 +4,7 @@
   "description": "Main window: only the native clash-engine commands. No core:* plugin permissions (no fs, shell, dialog, opener...).",
   "windows": ["main"],
   "permissions": [
-    "allow-register-meshes",
-    "allow-register-mesh",
-    "allow-unregister-mesh",
-    "allow-clear-meshes",
-    "allow-intersect-batch",
-    "allow-min-dist-batch",
-    "allow-min-dist-within-batch",
+    "allow-narrow",
     "allow-engine-info"
   ]
 }

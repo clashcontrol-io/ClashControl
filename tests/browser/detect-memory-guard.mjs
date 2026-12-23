@@ -69,7 +69,7 @@ try {
   const run = (cfg) => page.evaluate(async ({ cfg, rules }) => {
     const M = window._ccDetectMemory, saved = Object.assign({}, M);
     Object.assign(M, cfg);
-    const P = window._ccNarrowPool; P.disabled = false; P.minCandidates = 0; P.minCandidatesHardOnly = 0;
+    const P = window._ccNarrowPool; P.disabled = false; P.minCandidates = 0;
     const events = [];
     const onDone = (e) => events.push(e.detail);
     window.addEventListener('cc-detection-complete', onDone);

@@ -317,8 +317,9 @@ try {
     for (const fb of [false, true]) {
       const pg = await newPage();
       await load(pg, '/tests/fixtures/_generated-spaces/rooms-own.ifc', 'rooms-own.ifc', fb, 60_000);
-      await load(pg, '/tests/fixtures/_generated-spaces/rooms-parent.ifc', 'rooms-parent.ifc', fb, 60_000);
-      const own = await roomBoxes(pg, 'rooms-own'), par = await roomBoxes(pg, 'rooms-parent');
+      const own = await roomBoxes(pg, 'rooms-own');
+      await load(pg, '/tests/fixtures/_generated-spaces/rooms-parent.ifc', 'rooms-parent.ifc', fb, 60_000); // same elements: replaces the first as its next version
+      const par = await roomBoxes(pg, 'rooms-parent');
       const label = fb ? 'fallback' : 'worker';
       if (!own.enclosed || own.boxes.length !== 2) fail(label + ': normally written rooms do not enclose their walls (test setup): ' + JSON.stringify(own));
       else if (JSON.stringify(par.boxes) !== JSON.stringify(own.boxes) || !par.enclosed) fail(label + ': rooms written in the storey frame land elsewhere: ' + JSON.stringify({ own: own.boxes, parent: par.boxes }));

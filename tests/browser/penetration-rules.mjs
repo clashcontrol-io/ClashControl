@@ -93,7 +93,7 @@ try {
     function setMode(mode) {
       for (const k of Object.keys(orig)) { if (orig[k]) window[k] = orig[k]; else delete window[k]; }
       const P = window._ccNarrowPool;
-      P.disabled = !mode.startsWith('pool'); P.minCandidates = 0; P.minCandidatesHardOnly = 0; P.forceJs = false; P.maxWorkers = 0;
+      P.disabled = !mode.startsWith('pool'); P.minCandidates = 0; P.forceJs = false; P.maxWorkers = 0;
       if (mode === 'js' || mode === 'pool-js') { for (const k of Object.keys(orig)) delete window[k]; P.forceJs = mode === 'pool-js'; }
       else if (mode === 'wasm') delete window._ccWasmEngine;
     }
