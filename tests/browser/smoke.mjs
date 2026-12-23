@@ -421,6 +421,57 @@ try {
   workerFellBack = false;
   console.log('SMOKE OK — expected worker failure falls back and returns the loader to idle');
 
+  // ── One element with an empty box (an annotation without geometry) must not
+  // switch the broad phase off: its infinite extent once made the sweep margin
+  // infinite, so every pair of the building became a candidate.
+  const sweep = await page.evaluate(async () => {
+    const S = window._ccLatestState, run = async () => {
+      const c = await window.ClashControl.runDetection({ hard: true, maxGap: 0, excludeSelf: false, fullRerun: true });
+      return { n: c.length, candidates: window._ccDetectProfile.candidates };
+    };
+    const before = await run();
+    const m = S.models.find((x) => (x.elements || []).length);
+    const B = m.elements[0].box.constructor;
+    const V = m.elements[0].box.min.constructor;
+    const far = (i) => ({ expressId: 990000 + i, meshes: [], box: new B(new V(500 + i * 10, 0, 0), new V(501 + i * 10, 1, 1)), props: { ifcType: 'IfcWall', globalId: 'far' + i, name: 'far' } });
+    const added = [far(1), far(2), { expressId: 990000, meshes: [], box: new B(), props: { ifcType: 'IfcAnnotation', globalId: 'empty', name: '' } }];
+    m.elements.push(...added);
+    const after = await run();
+    m.elements.splice(m.elements.length - added.length, added.length);
+    return { before, after };
+  });
+  if (sweep.after.candidates !== sweep.before.candidates || sweep.after.n !== sweep.before.n)
+    fail('an element with an empty box changed the broad phase: ' + JSON.stringify(sweep));
+  console.log('SMOKE OK — an empty-box element leaves the broad phase intact (' + sweep.after.candidates + ' candidates)');
+
+  // ── Walk-mode contact shading only darkens creases: the still frame must keep
+  // the brightness of the moving frame (it once lost tone mapping + sRGB and
+  // blacked out whole roofs).
+  const shot = async (on) => {
+    await page.evaluate((v) => window._ccActivatePostFX(v), on);
+    await page.waitForTimeout(700);
+    const png = (await page.locator('canvas').first().screenshot()).toString('base64');
+    return page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + b64;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722;
+      return sum / (d.length / 4);
+    }, png);
+  };
+  const aoOff = await shot(false), aoOn = await shot(true);
+  const aoState = await page.evaluate(() => ({ active: window._ccState3d._postPassesActive, target: window._ccState3d.renderer.getRenderTarget() === null }));
+  await page.evaluate(() => window._ccActivatePostFX(false));
+  if (!aoState.active || !aoState.target) fail('contact shading did not run or left its render target bound: ' + JSON.stringify(aoState));
+  if (Math.abs(aoOn - aoOff) > 4) fail('contact shading changed the overall brightness: ' + aoOff.toFixed(1) + ' -> ' + aoOn.toFixed(1));
+  console.log('SMOKE OK — contact shading keeps the frame brightness (' + aoOff.toFixed(1) + ' vs ' + aoOn.toFixed(1) + ')');
+
   // ── Optional integration code is absent at boot and loaded once on demand.
   const lazyAddon = await page.evaluate(async () => {
     const before = window._ccGetAddons()['openaec-bridge'];

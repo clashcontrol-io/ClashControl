@@ -103,8 +103,8 @@ not sample points.
 
 `stats.why` names the reason: `unverified` / `refused` (auto mode before or
 after a failed device check), `detecting` (a clash-detection run is live), the
-post-processing composer path (SAO/outline
-re-render with override materials), `scene.overrideMaterial`, a pending
+contact-shading frame (`ao`: the GTAO pass
+re-renders with an override material), `scene.overrideMaterial`, a pending
 shadow-map update while a shadow-casting light exists (culled casters would
 vanish from the shadow map), camera not on layer 0, an unknown projection
 matrix shape, the failed depth self-test, or the adaptive skip (after a pass

@@ -204,20 +204,14 @@
     import { GLTFExporter }           from 'three/addons/exporters/GLTFExporter.js';
     import { PLYLoader }              from 'three/addons/loaders/PLYLoader.js';
     import { PCDLoader }              from 'three/addons/loaders/PCDLoader.js';
-    import { EffectComposer }         from 'three/addons/postprocessing/EffectComposer.js';
-    import { RenderPass }             from 'three/addons/postprocessing/RenderPass.js';
-    import { SAOPass }                from 'three/addons/postprocessing/SAOPass.js';
-    import { OutlinePass }            from 'three/addons/postprocessing/OutlinePass.js';
+    import { GTAOPass }               from 'three/addons/postprocessing/GTAOPass.js';
     const THREE = { ...THREE_NS };
     if (THREE_NS.ColorManagement) THREE_NS.ColorManagement.enabled = false;
     THREE.GLTFLoader        = GLTFLoader;
     THREE.GLTFExporter      = GLTFExporter;
     THREE.PLYLoader         = PLYLoader;
     THREE.PCDLoader         = PCDLoader;
-    THREE.EffectComposer    = EffectComposer;
-    THREE.RenderPass        = RenderPass;
-    THREE.SAOPass           = SAOPass;
-    THREE.OutlinePass       = OutlinePass;
+    THREE.GTAOPass          = GTAOPass;
     window.THREE            = THREE;
     window._ccThreeReady    = true;
     window.dispatchEvent(new CustomEvent('cc-three-ready'));
@@ -9431,6 +9425,7 @@ function startApp() {
     if (!el) return;
     if (typeof _bvhLRU !== 'undefined' && _bvhLRU.has(el)) _bvhLRU.delete(el);
     delete el._wvCache; delete el._triCache; delete el._bvhCache; delete el._topo; delete el._fbox;
+    if (typeof _ccElRootBox !== 'undefined' && _ccElRootBox) _ccElRootBox.delete(el);
   }
   function _ccEnsureWorldOrigin() {
     if (_ccOriginSet) return;
@@ -11047,10 +11042,24 @@ function startApp() {
   // aabb_aabb_dist_sq do at the root, is >= seedSq, so every min-distance
   // path returns Infinity before its first node visit. Only finite, non-empty
   // boxes are decided here; anything else takes the normal path.
+  // The root box per ELEMENT for the current run: it outlives the element's
+  // evicted world triangles, so on a model with more elements than the
+  // detection cache holds, dismissing a pair does not extract both meshes
+  // again. Cleared at every run start and wherever the element's caches are
+  // dropped because its geometry, placement or the world origin changed.
+  var _ccElRootBox = new WeakMap();
+  function _ccElementRootBox(el) {
+    var b = _ccElRootBox.get(el);
+    if (b === undefined) {
+      var t = _getWorldTris(el);
+      b = t.length ? _ccTriRootBox(t) : null;
+      _ccElRootBox.set(el, b);
+    }
+    return b;
+  }
   function _ccPairDismissed(eA, eB, seedSq) {
-    var tA = _getWorldTris(eA), tB = _getWorldTris(eB);
-    if (!tA.length || !tB.length) return false;
-    var a = _ccTriRootBox(tA), b = _ccTriRootBox(tB);
+    var a = _ccElementRootBox(eA), b = _ccElementRootBox(eB);
+    if (!a || !b) return false;
     for (var k = 0; k < 6; k++) { if (a[k] - a[k] !== 0 || b[k] - b[k] !== 0) return false; }
     if (!(a[0]>b[3]||a[3]<b[0]||a[1]>b[4]||a[4]<b[1]||a[2]>b[5]||a[5]<b[2])) return false;
     if (!(seedSq > 0)) return true;
@@ -12257,7 +12266,7 @@ function startApp() {
       (m.elements || []).forEach(function(el) {
         // Also drop the LRU key — a flushed element left in the Map counts
         // toward the cap and pushes real entries out early.
-        _bvhLRU.delete(el);
+        _bvhLRU.delete(el); _ccElRootBox.delete(el);
         delete el._wvCache; delete el._triCache; delete el._bvhCache; delete el._topo;
       });
     });
@@ -12292,7 +12301,7 @@ function startApp() {
     grpA.concat(grpB).forEach(function(m) {
       if (seenModels[m.id]) return; seenModels[m.id]=true;
       (m.elements||[]).forEach(function(el) {
-        if (!el.box) return;
+        if (!el.box || el.box.min.x > el.box.max.x) return; // no box, or empty (no geometry): nothing to test
         if (exTypes && el.props && exTypes.indexOf(el.props.ifcType)!==-1) return;
         // Rooms/spaces (IfcSpace) enclose everything inside them, so they're kept
         // out of standard clash detection — including them would flag every element
@@ -12440,7 +12449,7 @@ function startApp() {
     grpA.concat(grpB).forEach(function(m) {
       if (seenModels[m.id]) return; seenModels[m.id]=true;
       (m.elements||[]).forEach(function(el) {
-        if (!el.box) return;
+        if (!el.box || el.box.min.x > el.box.max.x) return; // no box, or empty (no geometry): nothing to test
         if (exTypes && el.props && exTypes.indexOf(el.props.ifcType)!==-1) return;
         if (!rules.includeSpaces && el.props && el.props.ifcType === 'IfcSpace') return;
         if (_ccIsNonPhysicalEl(el)) return;
@@ -13491,7 +13500,10 @@ function startApp() {
       var b = el && el.box; if (!b || !b.min) return;
       var v = Math.max(Math.abs(b.min.x - _ccOrigin[0]), Math.abs(b.max.x - _ccOrigin[0]), Math.abs(b.min.y - _ccOrigin[1]),
         Math.abs(b.max.y - _ccOrigin[1]), Math.abs(b.min.z - _ccOrigin[2]), Math.abs(b.max.z - _ccOrigin[2]));
-      if (v > _frameM) _frameM = v;
+      // Empty box (an annotation without geometry: min +Infinity, max -Infinity):
+      // counting it made the margin infinite, so every pair of the whole
+      // building became a candidate.
+      if (v > _frameM && v < Infinity) _frameM = v;
     }); });
     var sweepMargin = runGapM / 2 * (1 + 1e-9) + (_frameM * Math.pow(2, -22) + 1e-9);
     var _scopeIn = {}, _scopeInA = {}, _scopeInB = {};
@@ -13682,6 +13694,7 @@ function startApp() {
     // caches (fresh this run: GLB pre-extraction, or built outside detection)
     // are used as they always were.
     var _dropAllCaches = !!rules.fullRerun;
+    _ccElRootBox = new WeakMap();
     _mark('hash_start');
     models.forEach(function(m) {
       (m.elements||[]).forEach(function(el) {
@@ -16388,7 +16401,7 @@ function startApp() {
     _walkPitchTarget = _walkPitch;
     _walkLastTime = performance.now();
 
-    // ── Force 'rendered' style: activates SAO + Outline + SMAA + shadows ──
+    // ── Force 'rendered' style: activates contact shading (GTAO) + shadows ──
     var _curState = window._ccLatestState;
     _walkSavedRenderStyle = (_curState && _curState.prefs && _curState.prefs.renderStyle) || null;
     if (_walkSavedRenderStyle !== 'rendered') {
@@ -16396,7 +16409,7 @@ function startApp() {
     }
     // Always activate postFX on entry, even if the style was already
     // 'rendered' before walk started — otherwise a user who pressed "3" and
-    // then "W W" got no SAO/Outline/SMAA at all (the dispatch above, and the
+    // then "W W" got no contact shading at all (the dispatch above, and the
     // guard on it, was the only thing that used to call this).
     if (window._ccActivatePostFX) window._ccActivatePostFX(true);
 
@@ -17853,77 +17866,73 @@ function startApp() {
         skyTex.dispose();
       } catch(e) { console.warn('[ibl] PMREM env init failed:', e); }
 
-      // ── Post-processing (lazy, gated to renderStyle === 'rendered') ──
-      S._composer = null;
+      // ── Contact shading (GTAO) for the still frame in walk mode ──
+      // The frame is drawn to the canvas exactly like every other frame; only
+      // the occlusion is computed offscreen and multiplied on top. No
+      // EffectComposer: drawing the scene into its targets loses three's tone
+      // mapping, sRGB output and canvas antialiasing, so the picture jumped
+      // between standing still and moving.
+      S._ao = null;
       S._postPassesActive = false;
-      S._postOutlinePass = null;
-      S._postLoading = null;
-      function _ccLoadPostProcessing() {
-        // Post-processing modules (EffectComposer, SAOPass, etc.) are
-        // imported in the ESM bootstrap and attached to THREE.* at startup.
-        // This is a no-op kept so the existing call sites stay simple.
-        if (!S._postLoading) S._postLoading = Promise.resolve();
-        return S._postLoading;
-      }
-      function _ccBuildComposer() {
-        if (S._composer) return;
-        if (typeof THREE.EffectComposer !== 'function' || typeof THREE.SAOPass !== 'function') return;
+      function _ccBuildAO() {
+        if (S._ao || typeof THREE.GTAOPass !== 'function') return;
         try {
-          var w = el.clientWidth, h = el.clientHeight;
-          var pr = renderer.getPixelRatio();
-          var composer = new THREE.EffectComposer(renderer);
-          composer.setSize(w, h);
-          composer.addPass(new THREE.RenderPass(scene, S.camera));
-          var sao = new THREE.SAOPass(scene, S.camera, false, true);
-          sao.params.output = THREE.SAOPass.OUTPUT.Default;
-          sao.params.saoBias = 0.5;
-          sao.params.saoIntensity = 0.012;
-          sao.params.saoScale = 16;
-          sao.params.saoKernelRadius = 30;
-          sao.params.saoMinResolution = 0;
-          sao.params.saoBlur = true;
-          sao.params.saoBlurRadius = 6;
-          sao.params.saoBlurStdDev = 4;
-          sao.params.saoBlurDepthCutoff = 0.01;
-          composer.addPass(sao);
-          if (typeof THREE.OutlinePass === 'function') {
-            var outline = new THREE.OutlinePass(new THREE.Vector2(w,h), scene, S.camera);
-            outline.edgeStrength = 3.0;
-            outline.edgeGlow = 0.0;
-            outline.edgeThickness = 1.0;
-            outline.visibleEdgeColor.set('#1a6b4a');
-            outline.hiddenEdgeColor.set('#0f172a');
-            composer.addPass(outline);
-            S._postOutlinePass = outline;
-          }
-          if (typeof THREE.SMAAPass === 'function') {
-            composer.addPass(new THREE.SMAAPass(w*pr, h*pr));
-          }
-          S._composer = composer;
-          window._ccComposer = composer;
-        } catch(e) { console.warn('[postfx] build failed:', e); }
+          var ao = new THREE.GTAOPass(scene, S.camera, 1, 1);
+          ao.output = THREE.GTAOPass.OUTPUT.Off; // compute only; _ccRenderAO blends
+          ao.blendIntensity = 0.7;
+          // Glass, rooms and ghosted elements cast no contact shadow (the
+          // normal pass would draw them opaque).
+          var hideLines = ao._overrideVisibility;
+          ao._overrideVisibility = function() {
+            hideLines.call(this);
+            var cache = this._visibilityCache;
+            scene.traverseVisible(function(o) {
+              var m = o.isMesh && o.material;
+              if (m && !Array.isArray(m) && m.transparent && m.opacity < 0.9) cache.push(o);
+            });
+            cache.forEach(function(o) { o.visible = false; });
+          };
+          S._ao = ao;
+        } catch(e) { console.warn('[ao] build failed:', e); }
+      }
+      function _ccRenderAO() {
+        var ao = S._ao;
+        // The normal pass ignores the materials' own clip planes, so a cut
+        // model would get the shading of its hidden half.
+        if (!ao || renderer.localClippingEnabled) return;
+        var size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        if (ao.width !== size.x || ao.height !== size.y) ao.setSize(size.x, size.y);
+        if (ao.camera !== S.camera) {
+          ao.camera = S.camera;
+          ao.gtaoMaterial.defines.PERSPECTIVE_CAMERA = S.camera.isPerspectiveCamera ? 1 : 0;
+          ao.gtaoMaterial.needsUpdate = true;
+        }
+        var rad = 0.35 * (_walkUnitScale || 1); // 35 cm in scene units
+        if (ao._ccRadius !== rad) {
+          ao._ccRadius = rad;
+          ao.updateGtaoMaterial({ radius: rad, distanceExponent: 1, thickness: rad, scale: 1, samples: 16 });
+          ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 0.5, normalPhi: 1, radius: 8, rings: 3, samples: 16 }); // smoother than the default grain
+        }
+        var shadowAuto = renderer.shadowMap.autoUpdate;
+        renderer.shadowMap.autoUpdate = false;
+        try {
+          ao.render(renderer, null, null);
+          ao.blendMaterial.uniforms.intensity.value = ao.blendIntensity;
+          ao.blendMaterial.uniforms.tDiffuse.value = ao.gtaoMap;
+          ao._renderPass(renderer, ao.blendMaterial, null);
+        } catch (e) {
+          console.warn('[ao] disabled after error:', e);
+          S._postPassesActive = false;
+        } finally {
+          renderer.setRenderTarget(null);
+          renderer.shadowMap.autoUpdate = shadowAuto;
+        }
       }
       window._ccActivatePostFX = function(active) {
-        if (!active) {
-          S._postPassesActive = false;
-          invalidate(2);
-          return Promise.resolve(false);
-        }
-        return _ccLoadPostProcessing().then(function(){
-          _ccBuildComposer();
-          S._postPassesActive = !!S._composer;
-          invalidate(3);
-          return S._postPassesActive;
-        }).catch(function(e){
-          console.warn('[postfx] load failed:', e);
-          S._postPassesActive = false;
-          return false;
-        });
-      };
-      window._ccPostOutlineFor = function(meshes) {
-        if (!S._postOutlinePass) return;
-        S._postOutlinePass.selectedObjects = (meshes && meshes.length) ? meshes : [];
-        invalidate(2);
+        if (active) _ccBuildAO();
+        S._postPassesActive = !!(active && S._ao);
+        invalidate(active ? 3 : 2);
+        return Promise.resolve(S._postPassesActive);
       };
 
       S.orbit = makeOrbit(camera, renderer.domElement, _wlAdd);
@@ -19100,7 +19109,6 @@ function startApp() {
         _ccReleaseForcedSpaces();
         _clearHlRef();
         if(outlineRef.current){scene.remove(outlineRef.current);outlineRef.current=null;}
-        if (window._ccPostOutlineFor) window._ccPostOutlineFor([]);
       }
       function _clearHoverRef() {
         if(!hoverRef.current) return;
@@ -19220,18 +19228,12 @@ function startApp() {
             scene.add(grp);
             hlRef.current = grp;
           }
-          // Post-process outline needs the mesh in the render graph; an
-          // off-scene chunk proxy can't be drawn into the outline buffer, so
-          // pass [] for it (the EdgesGeometry overlay above still shows).
-          if (window._ccPostOutlineFor) window._ccPostOutlineFor(found.parent ? [found] : []);
           // Recenter the orbit pivot on the selected element so it becomes the
           // rotation centre — matching a 3D-canvas click. This is the shared
           // selection primitive (tree, search, list, public highlight() API),
           // so selecting any way now behaves the same. `keepPivot` lets a
           // caller opt out. Camera does not move; the next orbit rotates here.
           if (keepPivot !== true && _shiftPivotToElement) _shiftPivotToElement(expressId, meshModelId);
-        } else if (window._ccPostOutlineFor) {
-          window._ccPostOutlineFor([]);
         }
         if(alsoGhost!==false) ghostOthers([{modelId: modelId || null, expressId: expressId}]);
         invalidate();
@@ -19248,13 +19250,11 @@ function startApp() {
         if (!refs || !refs.length || !S.mg) return;
         _clearHighlightGroups();
         var combinedGrp = new THREE.Group();
-        var outlineMeshes = [];
         refs.forEach(function(ref){
           if (!ref || ref.expressId == null) return;
           var mesh = _findMeshByRef(ref.expressId, ref.modelId);
           if (!mesh) return;
           if (mesh.userData._ccSpace) _ccForceShowSpace(ref.expressId, ref.modelId || (mesh.parent && mesh.parent.userData && mesh.parent.userData.modelId));
-          if (mesh.parent) outlineMeshes.push(mesh); // skip off-scene chunk proxies for post-outline
           var color = _PAIR_ROLE_COLOR[ref.role] != null ? _PAIR_ROLE_COLOR[ref.role]
             : _discColorForModelId(ref.modelId || (mesh.parent && mesh.parent.userData && mesh.parent.userData.modelId));
           var sub = _buildHighlightGroupForMesh(mesh, color);
@@ -19264,7 +19264,6 @@ function startApp() {
           scene.add(combinedGrp);
           hlRef.current = combinedGrp;
         }
-        if (window._ccPostOutlineFor) window._ccPostOutlineFor(outlineMeshes);
         if (alsoGhost !== false) ghostOthers(refs);
         invalidate();
       };
@@ -22997,7 +22996,7 @@ function startApp() {
 
       // Hide what is provably hidden for this frame; returns true when it ran.
       // opt (offscreen device check only): {cam, W, H, verify:true}
-      function _occlBegin(useComposer, opt) {
+      function _occlBegin(withAO, opt) {
         _occl.stats = null;
         opt = opt || null;
         if (!_occlCore || !S.mg || _occl.mode === 'off') return false;
@@ -23005,7 +23004,7 @@ function startApp() {
         // never compete with clash detection: no raster work while a run is live
         if (typeof window._ccDetectionActive === 'function' && window._ccDetectionActive()) { _occl.stats = { ran: false, why: 'detecting' }; return false; }
         var why = null, cam = (opt && opt.cam) || S.camera, sm = renderer.shadowMap;
-        if (useComposer) why = 'composer';             // SAO/outline passes re-render with override materials
+        if (withAO) why = 'ao';                        // the AO pass re-renders with an override material
         else if (scene.overrideMaterial) why = 'override-material';
         else if (sm.enabled && (sm.autoUpdate || sm.needsUpdate) && _occlShadowLights()) why = 'shadow-update'; // casters must stay
         else if (!(cam.layers.mask & 1) || !S.mg.visible || !scene.visible) why = 'layers';
@@ -23032,9 +23031,8 @@ function startApp() {
         var near = persp ? cam.near : 0;
         var gPlanes = renderer.clippingPlanes || [], localClip = !!renderer.localClippingEnabled;
         var cell = Math.max(2, Math.ceil(Math.max(W / 320, H / 180)));
-        // exclusions: whatever the outline pass draws, the hovered element
+        // exclusion: the hovered element
         var excl = new Set();
-        if (S._postOutlinePass && S._postOutlinePass.selectedObjects) S._postOutlinePass.selectedObjects.forEach(function(o) { excl.add(o); });
         var hovB = null, hovI = -1;
         if (lastHoveredMesh) {
           if (lastHoveredMesh.isBatchedMesh && lastHoverOriginals && lastHoverOriginals._instanceId != null) { hovB = lastHoveredMesh; hovI = lastHoverOriginals._instanceId; }
@@ -23814,7 +23812,6 @@ function startApp() {
         if (_lowResFrame !== S._lastDragFrame || _targetDpr !== S._lastDpr) {
           renderer.setPixelRatio(_targetDpr);
           renderer.setSize(el.clientWidth, el.clientHeight, false);
-          if (!_lowResFrame && S._composer) S._composer.setSize(el.clientWidth, el.clientHeight);
           S._lastDragFrame = _lowResFrame;
           S._lastDpr = _targetDpr;
         }
@@ -23836,7 +23833,6 @@ function startApp() {
         // (selected) spaces always. Synced per frame because several code
         // paths swap S.camera (plan view, ortho toggle, saved viewpoints).
         _ccSyncSpaceLayers(S.camera);
-        if (S._composer && S._composer.passes && S._composer.passes[0] && S._composer.passes[0].camera) _ccSyncSpaceLayers(S._composer.passes[0].camera);
         try {
           renderer.setViewport(0,0,el.clientWidth,el.clientHeight);
           // cc-render-frame timing — before render().  See docs/INTERNALS.md § 21.38
@@ -23844,17 +23840,14 @@ function startApp() {
             try { window.dispatchEvent(new CustomEvent('cc-render-frame')); } catch(_){}
           }
           // localClippingEnabled is managed by section/floorplan effects; don't reset here.
-          // Use the post-processing composer when 'rendered' style + composer ready.
-          var _useComposer = !!(S._composer && S._postPassesActive && !_isDragFrame && !_isWalkFrame);
+          // Contact shading on top when walk mode stands still.
+          var _withAO = !!(S._ao && S._postPassesActive && !_isDragFrame && !_isWalkFrame);
           var _occlRan = false;
-          try { _occlRan = _occlBegin(_useComposer); } catch (occlErr) { _occlEnd(); _occl.mode = 'off'; _occl.stats = { ran: false, why: 'error', error: String(occlErr && occlErr.message || occlErr) }; console.warn('[occlusion] disabled after error:', occlErr); }
+          try { _occlRan = _occlBegin(_withAO); } catch (occlErr) { _occlEnd(); _occl.mode = 'off'; _occl.stats = { ran: false, why: 'error', error: String(occlErr && occlErr.message || occlErr) }; console.warn('[occlusion] disabled after error:', occlErr); }
           try {
             var _rt0 = performance.now();
-            if (_useComposer) {
-              S._composer.render();
-            } else {
-              renderer.render(scene,S.camera);
-            }
+            renderer.render(scene,S.camera);
+            if (_withAO) _ccRenderAO();
             _occl.lastRenderMs = S._lastRenderMs = performance.now() - _rt0; // S._lastRenderMs: the load preview paces itself on it
             if (window._ccModelLoading) _frameCostPing(_rt0);
           } finally {
@@ -23994,12 +23987,6 @@ function startApp() {
         }
         cam.updateProjectionMatrix();
         renderer.setSize(el.clientWidth, el.clientHeight);
-        if (S._composer) {
-          S._composer.setSize(el.clientWidth, el.clientHeight);
-          if (S._postOutlinePass && S._postOutlinePass.setSize) {
-            S._postOutlinePass.setSize(el.clientWidth, el.clientHeight);
-          }
-        }
         invalidate();
       });
       obs.observe(el);
@@ -24923,12 +24910,11 @@ function startApp() {
         S._ambLight.intensity = (style==='rendered' ? 0.55 : style==='shaded' ? 0.6 : style==='wireframe' ? 0.8 : 0.7) * ambMul;
       }
 
-      // Disable post-processing entirely — SAO + SMAA caused blur. Plain
-      // ACES + native shadow mapping looks much sharper at far less cost.
+      // No contact shading outside walk mode.
       // Skip while walk mode is active: _walkEnter forces renderStyle:'rendered'
       // and turns postFX ON *synchronously*, but that dispatch's re-render lands
       // here on the next tick and was unconditionally turning it back OFF right
-      // after — walk mode never actually got SAO/Outline/SMAA. _walkActive is
+      // after — walk mode never actually got it. _walkActive is
       // already true by the time this effect runs (set at the very start of
       // _walkEnter, before the dispatch), so it's a safe, immediate signal.
       if (window._ccActivatePostFX && !_walkActive) window._ccActivatePostFX(false);

@@ -932,3 +932,19 @@ Every state key belongs to exactly one lifecycle, and lifecycle events only touc
 - **Unchanged:** convex pairs, pairs with an open mesh (no defined inside), and every hit / contact / clearance verdict.
 - **Real model** (Schependomlaan, 13 subcontractor IFCs, hard run between all models): the same 542 rows; 35 row pairs got a smaller depth, none a larger one, all 35 pushes confirmed separating by the exact oracle; about 0.1 ms extra per pair on average, 15 ms at worst. A merged row can show another member than before, because the row shows its deepest pair.
 - **Rejected: grid signed distance fields** for the narrow phase. In a prototype a 25 mm grid of one 5 x 3 m wall took 13 MB and 0.5 s to build, missed 12 of 60 pipes piercing a 10 mm plate and all 60 piercing a 2 mm sheet; the exact JS search was faster per pair.
+
+### 21.66 Contact shading in walk mode — GTAO multiplied onto the normal frame (2026-12-23)
+
+**Code reference:** `_ccBuildAO`, `_ccRenderAO`, `_ccActivatePostFX`, the `_withAO` branch of the render loop (index.html); test: contact-shading step in `tests/browser/smoke.mjs`.
+
+- **Fault.** Standing still in walk mode switched to an `EffectComposer` chain (SAO, outline) with no output pass. three applies tone mapping and sRGB only when it draws to the canvas, so every stop / start of walking jumped in brightness; the SAO settings blacked out roofs and corners, and the antialiasing was lost.
+- **Now.** Every frame is drawn to the canvas the same way. Standing still, `GTAOPass` computes the occlusion offscreen (`output = Off`) and one full-screen multiply darkens the creases. Radius is 35 cm in scene units (walk unit scale). Transparent meshes below 0.9 opacity cast none. Skipped while clipping planes are active (its normal pass ignores them).
+- **Removed:** EffectComposer, RenderPass, SAOPass, OutlinePass and the never-loaded SMAA. The edge overlay already marks the selection.
+
+### 21.67 Broad phase survives empty boxes; dismissal survives eviction (2026-12-23)
+
+**Code reference:** `_frameM` / `sweepMargin` in `_detectClashesCore`, the empty-box skip in both sweeps, `_ccElementRootBox`, `_ccPairDismissed`; test: empty-box step in `tests/browser/smoke.mjs`.
+
+- **Fault 1.** `sweepMargin` adds a Float32 slack scaled by the largest box coordinate. An element without geometry (Revit's `IfcAnnotation`) has an empty box (min +Infinity, max -Infinity), so the margin became Infinity and every pair of the building was a candidate. Now non-finite extents are ignored and empty boxes never enter the sweeps.
+- **Fault 2.** `_ccPairDismissed` fetched both elements' world triangles only to read their root box. With more elements than the detection cache holds (2,500) that evicted and re-extracted meshes on nearly every pair (8.5 million evictions in one run). The root box is now kept per element for the run (`_ccElRootBox`; dropped wherever the element's caches are dropped).
+- **Schependomlaan, 13 subcontractor IFCs, 4,977 elements:** hard run 189 s -> 1.1 s, default run 36 s -> 1.5 s; candidates 10,846,971 -> 9,277; raw clashes identical (869 and 1,005). Merged rows 542 -> 545 and 664 -> 663: the infinite margin also made all sweep keys equal, so segments were merged in file order instead of in sweep order.
