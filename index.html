@@ -11118,7 +11118,8 @@ function startApp() {
       _closestPtTriDistSq, _pointToAABBDistSq, _bvhClosestDistSq, _closestDistToBVH, _bvhClosestWithin, _ccFartherThan, _ccAnyVertexInBox,
       _ccContactTol, _ccOddEdgesCancel, _ccMeshTopo, _ccFaceAxes, _ccLineInterval, _ccCoplanarOverlapWidth,
       _ccTriDeep, _ccTriBox6, _ccRefineTraverse, _ccVertexDeepInside, _ccTouchVerdict, _ccBoxIn,
-      _ccContainment, _ccProjExtent, _ccOwnExtents, _estimatePenetrationDepthM, _ccTrisFinite, _ccBvhFromFlat, _ccBvhFlatten
+      _ccContainment, _ccProjExtent, _ccOwnExtents, _ccSatDepthM, _ccIsConvex, _ccShiftNode, _ccShiftPts, _ccSeparatedAt, _ccPushCandidates,
+      _ccPushOutDepthM, _estimatePenetrationDepthM, _ccTrisFinite, _ccBvhFromFlat, _ccBvhFlatten
     ];
     return [
       'var _ttIvalA=new Float64Array(8),_ttIvalB=new Float64Array(8);',
@@ -11129,7 +11130,8 @@ function startApp() {
       'var _mmdBest=new Float64Array(1),_mmdOutA=new Float64Array(3),_mmdOutB=new Float64Array(3);',
       'var _PEN_RAY_DIRS=' + JSON.stringify(_PEN_RAY_DIRS) + ';',
       'var _CC_CONTACT_TOL_M=' + JSON.stringify(_CC_CONTACT_TOL_M) + ',_CC_CONTACT_TOL_REL=' + JSON.stringify(_CC_CONTACT_TOL_REL) +
-        ',_CC_REFINE_MAX_VERTS=' + JSON.stringify(_CC_REFINE_MAX_VERTS) + ',_CC_SAT_MAX_AXES=' + JSON.stringify(_CC_SAT_MAX_AXES) + ',_CC_TJUNCTION_MAX_EDGES=' + JSON.stringify(_CC_TJUNCTION_MAX_EDGES) + ';',
+        ',_CC_REFINE_MAX_VERTS=' + JSON.stringify(_CC_REFINE_MAX_VERTS) + ',_CC_SAT_MAX_AXES=' + JSON.stringify(_CC_SAT_MAX_AXES) + ',_CC_TJUNCTION_MAX_EDGES=' + JSON.stringify(_CC_TJUNCTION_MAX_EDGES) +
+        ',_CC_CONVEX_MAX_WORK=' + JSON.stringify(_CC_CONVEX_MAX_WORK) + ',_CC_PUSH_MAX_CHECKS=' + JSON.stringify(_CC_PUSH_MAX_CHECKS) + ';',
       'var _ccIvA=new Float64Array(2),_ccIvB=new Float64Array(2),_ccRtBoxA=new Float64Array(6),_ccRtBoxB=new Float64Array(24);',
       'var _NP_REC=' + _NP_REC + ';',
       // Worker-side element accessors the refinement functions call. A worker
@@ -11977,6 +11979,9 @@ function startApp() {
   // the true MTD for non-convex shapes or edge-edge minima). Contained
   // elements get the distance to push the inner one out. Only called on
   // crossing / contained pairs; contacts are never given a depth.
+  // A projection sees the convex hull only: a duct 20 mm into the leg of an
+  // L-shaped wall, or a pipe 4 mm into an I-section's web, would read as
+  // hundreds of mm. _ccPushOutDepthM tightens the value for those.
   // Projection extent [min, max] of a mesh's welded vertices on axis u —
   // the loop _estimatePenetrationDepthM always ran, factored out.
   function _ccProjExtent(v, ux, uy, uz, out, o) {
@@ -12000,7 +12005,7 @@ function startApp() {
   // best = min over axes of the projection overlap: the same per-axis values
   // as before (each extent is the same loop over the same vertices), and the
   // minimum of a set of doubles does not depend on the order it is taken in.
-  function _estimatePenetrationDepthM(elA, elB) {
+  function _ccSatDepthM(elA, elB) {
     var tA = _ccMeshTopo(elA), tB = _ccMeshTopo(elB);
     if (!tA.nv || !tB.nv) return null;
     var axA = _ccFaceAxes(tA), axB = _ccFaceAxes(tB), eA = _ccOwnExtents(tA), eB = _ccOwnExtents(tB);
@@ -12020,6 +12025,131 @@ function startApp() {
       if (ov < best) best = ov;
     }
     return best > 0 ? best : 0;
+  }
+  // Is the mesh convex (every vertex on or behind every face plane, either
+  // winding, within weld noise)? Cached on the topology. Above the work cap
+  // the answer is "no", which only costs time (the push-out search runs).
+  var _CC_CONVEX_MAX_WORK = 2000000;
+  function _ccIsConvex(topo) {
+    if (topo.convex !== undefined) return topo.convex;
+    var tris = topo.tris, v = topo.verts, n = (tris.length / 9) | 0, M = 0, i, work = 0, seen = new Set();
+    for (i = 0; i < v.length; i++) { var av = Math.abs(v[i]); if (av > M) M = av; }
+    var eps = 1e-5 + _CC_CONTACT_TOL_REL * M;
+    topo.convex = false;
+    for (var f = 0; f < n; f++) {
+      var o = f * 9, x = tris[o], y = tris[o+1], z = tris[o+2];
+      var ux = tris[o+3]-x, uy = tris[o+4]-y, uz = tris[o+5]-z, wx = tris[o+6]-x, wy = tris[o+7]-y, wz = tris[o+8]-z;
+      var nx = uy*wz-uz*wy, ny = uz*wx-ux*wz, nz = ux*wy-uy*wx, l = Math.sqrt(nx*nx+ny*ny+nz*nz);
+      if (!(l > 1e-12)) continue;
+      nx /= l; ny /= l; nz /= l;
+      var d = nx*x + ny*y + nz*z;
+      var key = Math.round(nx*1e4) + ',' + Math.round(ny*1e4) + ',' + Math.round(nz*1e4) + ',' + Math.round(d*1e4);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      work += v.length;
+      if (work > _CC_CONVEX_MAX_WORK) return false;
+      var pos = false, neg = false;
+      for (i = 0; i < v.length; i += 3) {
+        var s = nx*v[i] + ny*v[i+1] + nz*v[i+2] - d;
+        if (s > eps) pos = true; else if (s < -eps) neg = true;
+        if (pos && neg) return false;
+      }
+    }
+    topo.convex = true;
+    return true;
+  }
+  // The BVH node tree moved by (dx,dy,dz); leaves share the index array.
+  function _ccShiftNode(n, dx, dy, dz) {
+    var r = {mnx:n.mnx+dx,mny:n.mny+dy,mnz:n.mnz+dz,mxx:n.mxx+dx,mxy:n.mxy+dy,mxz:n.mxz+dz};
+    if (n.lo !== undefined) { r.lo = n.lo; r.hi = n.hi; r.idx = n.idx; return r; }
+    r.cnt = n.cnt; r.left = _ccShiftNode(n.left, dx, dy, dz); r.right = _ccShiftNode(n.right, dx, dy, dz);
+    return r;
+  }
+  function _ccShiftPts(p, dx, dy, dz) {
+    var r = new Float64Array(p.length);
+    for (var i = 0; i < p.length; i += 3) { r[i] = p[i]+dx; r[i+1] = p[i+1]+dy; r[i+2] = p[i+2]+dz; }
+    return r;
+  }
+  // With mesh M moved by d, do the two solids no longer overlap (touching
+  // allowed)? The same crossing certificates as _ccTouchVerdict; a coplanar
+  // patch whose sides are unknown counts as an overlap, so doubt never
+  // shrinks a depth. Both meshes must be closed.
+  function _ccSeparatedAt(bF, tF, bM, tM, dx, dy, dz, tau) {
+    var m = { root: _ccShiftNode(bM.root, dx, dy, dz), tris: _ccShiftPts(bM.tris, dx, dy, dz) };
+    var st = { cross: false, samples: [], orientProduct: function() { return tF.orient * tM.orient; } };
+    _ccRefineTraverse(bF.root, bF.tris, m.root, m.tris, tau, st);
+    if (st.cross || st.samples.length) return false;
+    if (_ccAnyVertexInBox(bF.tris, m.root, tau) && _ccVertexDeepInside(tF, tM, m, tau)) return false;
+    if (_ccAnyVertexInBox(m.tris, bF.root, tau) &&
+        _ccVertexDeepInside({ verts: _ccShiftPts(tM.verts, dx, dy, dz), nv: tM.nv }, tF, bF, tau)) return false;
+    return true;
+  }
+  // Pushes that bring the solid Y exactly past a face of X lying in the
+  // overlap region: [distance, direction to move Y] (times sgn: to move B).
+  function _ccPushCandidates(tX, tY, rY, sgn, tau, best, out) {
+    var tris = tX.tris, v = tY.verts, n = (tris.length / 9) | 0, dirs = new Map(), bx = _ccRtBoxA;
+    for (var f = 0; f < n; f++) {
+      var o = f * 9;
+      _ccTriBox6(tris, o, bx, 0);
+      if (bx[0] > rY.mxx + tau || bx[3] < rY.mnx - tau || bx[1] > rY.mxy + tau || bx[4] < rY.mny - tau || bx[2] > rY.mxz + tau || bx[5] < rY.mnz - tau) continue;
+      var x = tris[o], y = tris[o+1], z = tris[o+2];
+      var ux = tris[o+3]-x, uy = tris[o+4]-y, uz = tris[o+5]-z, wx = tris[o+6]-x, wy = tris[o+7]-y, wz = tris[o+8]-z;
+      var nx = uy*wz-uz*wy, ny = uz*wx-ux*wz, nz = ux*wy-uy*wx, l = Math.sqrt(nx*nx+ny*ny+nz*nz);
+      if (!(l > 1e-12)) continue;
+      nx /= l; ny /= l; nz /= l;
+      // outward by the known orientation; both ways when it is unknown
+      for (var w = tX.orient || 1, k = 0; k < (tX.orient ? 1 : 2); k++, w = -w) {
+        var ax = nx*w, ay = ny*w, az = nz*w;
+        var key = Math.round(ax*1e4) + ',' + Math.round(ay*1e4) + ',' + Math.round(az*1e4);
+        var g = dirs.get(key);
+        if (!g) dirs.set(key, g = { n: [ax, ay, az], area: 0, d: [] });
+        g.area += l;
+        g.d.push(g.n[0]*x + g.n[1]*y + g.n[2]*z);
+      }
+    }
+    var list = Array.from(dirs.values()).sort(function(p, q) { return q.area - p.area; }).slice(0, _CC_SAT_MAX_AXES);
+    for (var a = 0; a < list.length; a++) {
+      var u = list[a].n, mn = Infinity, i, last = -Infinity;
+      for (i = 0; i < v.length; i += 3) { var t = u[0]*v[i] + u[1]*v[i+1] + u[2]*v[i+2]; if (t < mn) mn = t; }
+      var ds = list[a].d.sort(function(p, q) { return p - q; });
+      for (i = 0; i < ds.length; i++) {
+        var p = ds[i] - mn;
+        if (p >= best) break;
+        if (p <= tau || ds[i] - last < 1e-5) continue;
+        last = ds[i];
+        out.push([p, u[0]*sgn, u[1]*sgn, u[2]*sgn]);
+      }
+    }
+  }
+  // Non-convex pairs: the smallest push past a face that REALLY separates the
+  // two solids, verified on the meshes, shortest first. Every accepted value
+  // is a translation that works, so the result stays a sound upper bound on
+  // the true MTD, never above the hull value it starts from. Convex pairs and
+  // open meshes (no defined inside) keep the hull value.
+  var _CC_PUSH_MAX_CHECKS = 24;
+  function _ccPushOutDepthM(elA, elB, best, out) {
+    var tA = _ccMeshTopo(elA), tB = _ccMeshTopo(elB);
+    if (!(best > 0) || !tA.closed || !tB.closed || (_ccIsConvex(tA) && _ccIsConvex(tB))) return best;
+    var bA = _getBVH(elA), bB = _getBVH(elB);
+    if (!bA || !bB) return best;
+    var tau = _ccContactTol(bA.root, bB.root), cand = [], moveB = tB.tris.length <= tA.tris.length;
+    _ccPushCandidates(tA, tB, bB.root, 1, tau, best, cand);
+    _ccPushCandidates(tB, tA, bA.root, -1, tau, best, cand);
+    cand.sort(function(p, q) { return p[0] - q[0]; });
+    for (var i = 0; i < cand.length && i < _CC_PUSH_MAX_CHECKS; i++) {
+      var c = cand[i], s = moveB ? c[0] : -c[0];
+      if (moveB ? _ccSeparatedAt(bA, tA, bB, tB, c[1]*s, c[2]*s, c[3]*s, tau)
+                : _ccSeparatedAt(bB, tB, bA, tA, c[1]*s, c[2]*s, c[3]*s, tau)) {
+        if (out) out.dir = [c[1], c[2], c[3]];
+        return c[0];
+      }
+    }
+    return best;
+  }
+  // out.dir (optional): the unit direction to move B when a push-out was used.
+  function _estimatePenetrationDepthM(elA, elB, out) {
+    var sat = _ccSatDepthM(elA, elB);
+    return sat === null ? null : _ccPushOutDepthM(elA, elB, sat, out);
   }
 
   // Decide one candidate pair from the kernel answers (shared by

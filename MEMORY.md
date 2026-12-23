@@ -163,7 +163,7 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 - **Same-model self-clashes are never suppressed by the discipline matrix.** The `sameModel` check comes first in `_ccMatrixSkipsSameDiscipline`.
 - **The single-model `excludeSelf` trap** is fixed as an *effective* override inside `_sweepAndPrune`: when `grpA ∪ grpB` is one model, self-pairs are allowed. Don't mutate `rules.excludeSelf`; dozens of call sites set it.
 - **Federating two same-discipline models gives 0 clashes by default.** A toast and banner offer "Check same-discipline pairs & re-run". Since 2026-10-22 models are keyed by trade (`_ccModelDisciplineKey`): two ventilation models are "same", ventilation + plumbing are not (they clash).
-- **Penetration depth:** `_estimatePenetrationDepthM` (since 2026-10-22) is a separating-axis estimate of the minimum translation distance: smallest projection overlap over the box axes + up to 32 largest-area face normals of each mesh. A sound UPPER bound on the true MTD (exact for convex pairs whose MTD is along a face normal; larger for non-convex shapes/edge-edge minima). Reported as whole mm, at least 1 mm. The old vertex-inside estimator (null for pass-throughs → chord/AABB fallbacks: 0.33 m for a 0.7 m duct-through-wall) is gone.
+- **Penetration depth:** `_estimatePenetrationDepthM` (since 2026-10-22) is a separating-axis estimate of the minimum translation distance: smallest projection overlap over the box axes + up to 32 largest-area face normals of each mesh. A sound UPPER bound on the true MTD (exact for convex pairs whose MTD is along a face normal; larger for non-convex shapes/edge-edge minima). Reported as whole mm, at least 1 mm. The old vertex-inside estimator (null for pass-throughs → chord/AABB fallbacks: 0.33 m for a 0.7 m duct-through-wall) is gone. Since 2026-12-23 pairs with a non-convex element are tightened by `_ccPushOutDepthM`: the smallest push past a face in the overlap region that `_ccSeparatedAt` verifies on the meshes (both closed, ≤ 24 checks); the hull part is `_ccSatDepthM`. INTERNALS §21.65.
   - Parity rays **must be tilted off-axis**. Axis-aligned rays hit shared edges in axis-aligned IFC geometry and flip parity.
   - Only the browser's hard-clash `distance` is a real depth. Don't build severity/triage on `overlapVolM3` or the Python `penetration_est` (an AABB upper bound).
 - **Severity vocabulary is `critical|major|minor|info`.** Don't rank with `o[x]||2`, because `critical` ranks 0, which is falsy.
@@ -355,6 +355,7 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 
 ## Active Work
 
+- ~~2026-12-23: penetration depth far too large on L / U / I shapes (branch `claude/elegant-cori-7mrtsq`), found while evaluating rust-anything and signed distance fields; checked on the Schependomlaan subcontractor models (CC BY 4.0, not in the repo). INTERNALS §21.65.~~ (2026-12-23)
 - ~~2026-10-28: section lost on refresh / workspace switch, selection carried into another project → state-scope registry.~~ (2026-10-28)
 - ~~2026-10-28: back faces of mirrored elements disappearing, orbit drag past the top view, invisible idle drag handles.~~ (2026-10-28)
 - ~~2026-10-26: P8 property rules + colour by property (branch `property-rules`). Not done: sharing rules through the change log. INTERNALS §21.62.~~ (2026-10-26)

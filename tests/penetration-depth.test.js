@@ -23,7 +23,7 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const start = src.indexOf('// ── Session origin offset (engine frame)');
 assert.ok(start !== -1, 'origin section not found');
-const fnStart = src.indexOf('function _estimatePenetrationDepthM(elA, elB) {', start);
+const fnStart = src.indexOf('function _estimatePenetrationDepthM(elA, elB, out) {', start);
 assert.ok(fnStart !== -1, '_estimatePenetrationDepthM not found');
 const closeIdx = src.indexOf('  function _flushGeoCache(models) {', fnStart);
 assert.ok(closeIdx !== -1, 'hit-refinement block end not found');
@@ -35,6 +35,8 @@ new Function('window', src.slice(start, closeIdx) + `
   window._ccT_closestDistToBVH = _closestDistToBVH;
   window._ccT_buildBVHNode = _buildBVHNode;
   window._ccT_estimatePenetrationDepthM = _estimatePenetrationDepthM;
+  window._ccT_satDepthM = _ccSatDepthM;
+  window._ccT_touchVerdict = _ccTouchVerdict;
 `)(_window);
 
 const _rayTriHit = _window._ccT_rayTriHit;
@@ -43,6 +45,8 @@ const _closestPtTriDistSq = _window._ccT_closestPtTriDistSq;
 const _closestDistToBVH = _window._ccT_closestDistToBVH;
 const _buildBVHNode = _window._ccT_buildBVHNode;
 const _estimatePenetrationDepthM = _window._ccT_estimatePenetrationDepthM;
+const _ccSatDepthM = _window._ccT_satDepthM;
+const _ccTouchVerdict = _window._ccT_touchVerdict;
 [_rayTriHit, _pointInMeshBVH, _closestPtTriDistSq, _closestDistToBVH, _buildBVHNode, _estimatePenetrationDepthM]
   .forEach((fn) => assert.equal(typeof fn, 'function'));
 
@@ -200,4 +204,74 @@ test('one cube fully inside another: depth = push the inner one out (6)', () => 
   var inner = preparedEl(4, 4, 4, 6, 6, 6);
   var depth = _estimatePenetrationDepthM(inner, outer);
   assert.ok(Math.abs(depth - 6) < 1e-6, 'expected 6, got ' + depth);
+});
+
+// ── Non-convex elements: push-out past a real face, not past the hull ──
+// The projection estimate only sees the convex hull: 20 mm into the leg of an
+// L-shaped wall used to read 480 mm, which made the clash 'through' and
+// critical instead of a graze.
+function prismTris(poly, tri, z0, z1) {
+  var out = [], i;
+  tri.forEach(function (t) {
+    out.push(...poly[t[0]], z0, ...poly[t[2]], z0, ...poly[t[1]], z0, ...poly[t[0]], z1, ...poly[t[1]], z1, ...poly[t[2]], z1);
+  });
+  for (i = 0; i < poly.length; i++) {
+    var a = poly[i], b = poly[(i + 1) % poly.length];
+    out.push(...a, z0, ...b, z0, ...b, z1, ...a, z0, ...b, z1, ...a, z1);
+  }
+  return new Float32Array(out);
+}
+var rect = (x0, x1, y0, y1, z0, z1) => prismTris([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], [[0, 1, 2], [0, 2, 3]], z0, z1);
+var elOf = (tris) => ({ _triCache: tris, _bvhCache: buildBVH(tris) });
+var L_POLY = [[0, 0], [5, 0], [5, 0.2], [0.2, 0.2], [0.2, 5], [0, 5]], L_TRI = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]];
+var U_POLY = [[0, 0], [4, 0], [4, 4], [3.8, 4], [3.8, 0.2], [0.2, 0.2], [0.2, 4], [0, 4]];
+var U_TRI = [[0, 1, 4], [1, 2, 3], [1, 3, 4], [0, 4, 5], [0, 5, 6], [0, 6, 7]];
+var I_POLY = [[-0.15, -0.15], [0.15, -0.15], [0.15, -0.13], [0.005, -0.13], [0.005, 0.13], [0.15, 0.13], [0.15, 0.15], [-0.15, 0.15], [-0.15, 0.13], [-0.005, 0.13], [-0.005, -0.13], [-0.15, -0.13]];
+var I_TRI = [[0, 1, 2], [0, 2, 3], [0, 3, 10], [0, 10, 11], [10, 3, 4], [10, 4, 9], [9, 4, 5], [9, 5, 6], [9, 6, 7], [9, 7, 8]];
+var NON_CONVEX = [
+  ['duct 20 mm into the leg of an L-shaped wall', prismTris(L_POLY, L_TRI, 0, 3), rect(0.18, 0.48, 0.5, 4.5, 1, 1.3), 0.02],
+  ['duct 20 mm into the inner face of a U-shaped core', prismTris(U_POLY, U_TRI, 0, 3), rect(0.18, 0.48, 0.5, 3.9, 1, 1.3), 0.02],
+  ['pipe 4 mm into the web of an I-section', prismTris(I_POLY, I_TRI, 0, 6), rect(0.001, 0.101, -0.05, 0.05, 1, 4), 0.004],
+];
+test('non-convex elements: the depth is the real push-out, in both argument orders', () => {
+  NON_CONVEX.forEach(function (c) {
+    [[c[1], c[2]], [c[2], c[1]]].forEach(function (p) {
+      var depth = _estimatePenetrationDepthM(elOf(p[0]), elOf(p[1]));
+      assert.ok(Math.abs(depth - c[3]) < 1e-6, c[0] + ': expected ' + c[3] + ', got ' + depth);
+    });
+  });
+});
+test('a duct straight through the leg of an L-shaped wall stays a deep clash', () => {
+  // 0.3 x 0.3 x 4 m along x through the leg: down below the wall (z) is shortest
+  var depth = _estimatePenetrationDepthM(elOf(prismTris(L_POLY, L_TRI, 0, 3)), elOf(rect(-2, 2, 2, 2.3, 1, 1.3)));
+  assert.ok(Math.abs(depth - 1.3) < 1e-6, 'expected 1.3, got ' + depth);
+});
+test('an open non-convex mesh has no defined inside: the hull value is kept', () => {
+  var open = prismTris(L_POLY, L_TRI, 0, 3).slice(9);
+  var depth = _estimatePenetrationDepthM(elOf(open), elOf(rect(0.18, 0.48, 0.5, 4.5, 1, 1.3)));
+  assert.ok(Math.abs(depth - 0.48) < 1e-6, 'expected 0.48, got ' + depth);
+});
+test('random non-convex pairs: never above the hull value, and the exact oracle confirms the push separates', () => {
+  const O = require('./_oracle-exact.js');
+  const s0 = 20261223; let seed = s0;
+  const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const shapes = [prismTris(L_POLY, L_TRI, 0, 3), prismTris(U_POLY, U_TRI, 0, 3), prismTris(I_POLY, I_TRI, 0, 3)];
+  let tightened = 0;
+  for (let i = 0; i < 60; i++) {
+    const host = shapes[i % 3], small = i % 3 === 2;
+    const a = rnd() * 6.283, c = Math.cos(a), s = Math.sin(a), o = small ? [rnd() * 0.3 - 0.15, rnd() * 0.3 - 0.15, 1] : [rnd() * 4, rnd() * 4, 1];
+    const k = small ? 0.05 : 0.3, other = rect(-k, k, -k, k, 0, 0.4).map((v, j, t) => (j % 3 === 0 ? c * v - s * t[j + 1] : j % 3 === 1 ? s * t[j - 1] + c * v : v) + o[j % 3]);
+    const A = elOf(host), B = elOf(other);
+    if (_ccTouchVerdict(A, B) !== 'crossing') continue;
+    const hull = _ccSatDepthM(A, B), out = {};
+    const depth = _estimatePenetrationDepthM(A, B, out);
+    assert.ok(depth <= hull, `pair ${i}: ${depth} above the hull value ${hull}`);
+    if (!(depth < hull)) continue;
+    tightened++;
+    // 0.2 mm further so a touching result counts as separated
+    const d = out.dir, moved = other.map((v, j) => v + d[j % 3] * (depth + 2e-4));
+    const category = O.classifyPair(host, moved).category;
+    assert.ok(['clearance', 'separate', 'contact'].includes(category), `pair ${i}: ${category} after the push`);
+  }
+  assert.ok(tightened >= 10, 'only ' + tightened + ' pairs exercised the push-out');
 });
