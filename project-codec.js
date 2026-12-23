@@ -28,6 +28,7 @@
       measurements: state.measurements || [],
       selectionSets: state.selectionSets || [],
       searchSets: state.searchSets || [],
+      smartViews: (state.smartViews || []).filter(function(/** @type {any} */ v) { return !v.isPreset; }),
       assignmentRules: state.assignmentRules || [],
       changelog: state.changelog || [],
       comments: state.comments || [],
@@ -121,6 +122,7 @@
     if (data.measurements) data.measurements.forEach(function(measurement) { dispatch({t:actions.ADD_MEASUREMENT, v:measurement}); });
     if (data.selectionSets) data.selectionSets.forEach(function(selectionSet) { dispatch({t:actions.ADD_SELSET, v:selectionSet}); });
     if (data.searchSets) data.searchSets.forEach(function(searchSet) { dispatch({t:actions.ADD_SEARCHSET, v:searchSet}); });
+    if (actions.ADD_SMART_VIEW) (data.smartViews || []).forEach(function(/** @type {any} */ v) { dispatch({t:actions.ADD_SMART_VIEW, v:v}); });
     if (data.assignmentRules) data.assignmentRules.forEach(function(rule) { dispatch({t:actions.ADD_ASSIGN_RULE, v:rule}); });
     if (data.changelog && data.changelog.length) dispatch({t:actions.MERGE_CHANGELOG, v:data.changelog});
     if (data.comments && data.comments.length && actions.MERGE_COMMENTS) dispatch({t:actions.MERGE_COMMENTS, v:data.comments});

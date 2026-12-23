@@ -172,7 +172,7 @@ function stripToShared(issue) {
 
 // ── Change log ───────────────────────────────────────────────────────────
 var LOG_V = 2;
-var CHANGE_KINDS = { clash: 1, issue: 1, note: 1, viewpoint: 1 };
+var CHANGE_KINDS = { clash: 1, issue: 1, note: 1, viewpoint: 1, check: 1 };
 // Abuse caps, far above what a client sends (a status edit is ~200 bytes,
 // an issue's `created` record a few KB).
 var CHANGE_CAPS = { perPut: 500, key: 300, value: 16384, prev: 4096, resolves: 64, covers: 2000, pullDefault: 1000, pullMax: 2000, legacyView: 20000 };

@@ -3094,7 +3094,7 @@ function startApp() {
       case A.AVATAR_MENU:   return Object.assign({},s,{avatarMenuOpen:!!a.v});
       case A.SMART_VIEWS: return Object.assign({},s,{showSmartViews:!!a.v});
       case A.ADD_SMART_VIEW: {
-        var sv = (s.smartViews||[]).concat([a.v]).slice(-50);
+        var sv = (s.smartViews||[]).filter(function(v){return v.id!==a.v.id;}).concat([a.v]).slice(-50);
         return Object.assign({},s,{smartViews:sv});
       }
       case A.DEL_SMART_VIEW: {
@@ -3144,7 +3144,7 @@ function startApp() {
       case A.SET_CHECKS: return Object.assign({},s,{checks:a.replace?(a.v||{}):Object.assign({},s.checks,a.v)});
       case A.DECIDE_CHECKS: {
         var _dk=Object.assign({},(s.checks||{}).decisions);
-        (a.v||[]).forEach(function(x){ if(a.dec) _dk[x.k]=Object.assign({val:x.val},a.dec); else delete _dk[x.k]; });
+        (a.v||[]).forEach(function(x){ if(a.dec) _dk[x.k]=Object.assign({val:x.val,pl:x.pl},a.dec); else delete _dk[x.k]; });
         return Object.assign({},s,{checks:Object.assign({},s.checks,{decisions:_dk})});
       }
       case A.CHECK_RUN: return Object.assign({},s,{checkRun:a.v||null});
@@ -5156,7 +5156,7 @@ function startApp() {
       try {
         if (!('caches' in window)) return;
         caches.open(KEEP_CACHE).then(function(c) {
-          c.put(wasmUrl, new Response(buf.slice(0), { headers: { 'Content-Type': 'application/wasm' } }));
+          return c.put(wasmUrl, new Response(buf.slice(0), { headers: { 'Content-Type': 'application/wasm' } }));
         }).catch(function(){});
       } catch (_) {}
     }
@@ -15256,7 +15256,7 @@ function startApp() {
       ADD_MODEL:A.ADD_MODEL, UPD_RULES:A.UPD_RULES, SET_CLASHES:A.SET_CLASHES,
       LOAD_PROJECT_STATE:A.LOAD_PROJECT_STATE, ADD_ISSUE:A.ADD_ISSUE,
       ADD_VIEWPOINT:A.ADD_VIEWPOINT, ADD_MEASUREMENT:A.ADD_MEASUREMENT,
-      ADD_SELSET:'ADD_SELSET', ADD_SEARCHSET:'ADD_SEARCHSET',
+      ADD_SELSET:'ADD_SELSET', ADD_SEARCHSET:'ADD_SEARCHSET', ADD_SMART_VIEW:'ADD_SMART_VIEW',
       ADD_ASSIGN_RULE:'ADD_ASSIGN_RULE', MERGE_CHANGELOG:A.MERGE_CHANGELOG,
       MERGE_COMMENTS:A.MERGE_COMMENTS, // Bug 9: comments weren't persisted at all
       TRIAGE_STATE:A.TRIAGE_STATE, UPD_FILTERS:A.UPD_FILTERS, // clash review facets / saved views / search
@@ -34622,10 +34622,8 @@ function startApp() {
 
   function highlightValidationFailures(models, results) {
     if (!results || !results.length) return;
-    var failIds = {};
-    results.forEach(function(r) { failIds[r.elementId] = r.severity; });
-    var failIdList = Object.keys(failIds).map(Number);
-    if (_ghostOthers) _ghostOthers(failIdList);
+    // with the model: element numbers repeat in every IFC
+    if (_ghostOthers) _ghostOthers(results.map(function(r) { return {modelId:r.modelId, expressId:r.elementId}; }));
     invalidate(5);
   }
 
@@ -35718,7 +35716,7 @@ function startApp() {
     return out;
   }
   function _ccCkDecide(s, results, what, note) {
-    var before = (s.checks && s.checks.decisions) || {}, items = results.map(function(r) { return {k:r.k, val:r.val}; });
+    var before = (s.checks && s.checks.decisions) || {}, items = results.map(function(r) { return {k:r.k, val:r.val, pl:r.at || undefined}; });
     var dec = what ? {d:what, by:(typeof _ccChangelogUser === 'string' && _ccChangelogUser.trim()) || '', at:Date.now(), note:note || ''} : null;
     window._ccDispatch({t:A.DECIDE_CHECKS, v:items, dec:dec});
     if (window._ccPushUndoable) window._ccPushUndoable({label:_cc_t('check.undo','Decision'), undo:function() { window._ccDispatch({t:A.SET_CHECKS, v:{decisions:before}}); }, redo:function() { window._ccDispatch({t:A.DECIDE_CHECKS, v:items, dec:dec}); }});
@@ -35955,7 +35953,7 @@ function startApp() {
       return window._ccChecks.run(ms, set, _ccCkEnv(now), {onProgress:onProgress, cancelled:isStopped}).then(function(out) {
         if (out.cancelled) return null;
         var all = (now.checks && now.checks.last) || {}, last = all[setId] || null, cmp;
-        out.models = ms.map(function(m) { return m.name; }); cmp = window._ccChecks.compare(last, out); out.fresh = cmp.fresh; out.seen = cmp.seen; out.solved = cmp.solved.length; out.first = !last; out.before = last && last.at;
+        out.models = ms.map(function(m) { return m.name; }); cmp = window._ccChecks.compare(last, out, now.checks && now.checks.decisions); out.fresh = cmp.fresh; out.seen = cmp.seen; out.solved = cmp.solved.length; out.first = !last; out.before = last && last.at;
         var keep = Object.assign({}, all); keep[setId] = {at:out.at, models:ms.length, seen:cmp.seen, place:cmp.place, ran:Object.keys(out.rules)};
         d({t:A.CHECK_RUN, v:out}); d({t:A.SET_CHECKS, v:{last:keep}});
         return out;
@@ -36014,6 +36012,7 @@ function startApp() {
           <span style=${{fontSize:'var(--text-2xs)',color:r.sev === 'critical' ? 'var(--color-danger-fg)' : 'var(--text-muted)',flexShrink:0}}>${st === 'ok' ? _cc_t('check.st.ok','Accepted') : st === 'fix' ? _cc_t('check.st.fix','To fix') : run.fresh[r.k] ? _cc_t('check.new','New') : _ccPrSevWord(r.sev)}</span></div>
         <div style=${{fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}>${_ccCkText(s, r, rule)}${r.storey && group !== 'storey' ? html`<span style=${{color:'var(--text-muted)'}}> · ${r.storey}</span>` : ''}</div>
         ${dd && (dd.note || st === 'changed') && html`<div style=${S_CK_HINT}>${st === 'changed' ? _cc_t('check.changedNote','Changed since it was decided ({v}).',{v:(dd.d === 'ok' ? _cc_t('check.st.ok','Accepted') : _cc_t('check.st.fix','To fix')) + (dd.val != null ? ', ' + _ccCkFmt(s, dd.val, r.kind, r.unit) : '')}) + ' ' : ''}${dd.note}${dd.note && dd.by ? ' (' + dd.by + ')' : ''}</div>`}
+        ${dd && dd._sharedConflict && html`<${SharedConflictResolver} item=${dd} />`}
         ${on && noting !== r.k && html`<div style=${{display:'flex',gap:'var(--space-1)',marginTop:'var(--space-1)',flexWrap:'wrap',marginLeft:'calc(-1 * var(--space-2))'}}>${actions([r], rule, '', true)}</div>`}
         ${noting === r.k && html`<form style=${{display:'flex',gap:'var(--space-1)',marginTop:'var(--space-1)'}} onClick=${function(e) { e.stopPropagation(); }} onSubmit=${function(e) { e.preventDefault(); _ccCkDecide(s, [r], (dd && dd.d) || 'ok', e.target.elements[0].value.trim()); setNoting(null); }}>
           <input autoFocus aria-label=${_cc_t('check.note','Note')} placeholder=${_cc_t('check.noteWhy','Why?')} defaultValue=${(dd && dd.note) || ''} style=${Object.assign({}, S_CK_IN, {flex:1})} /><button type="submit" style=${S_BTN_PRIMARY_SM}>${dd && dd.d === 'fix' ? _cc_t('common.save','Save') : _cc_t('check.accept','Accept')}</button></form>`}
@@ -36029,6 +36028,7 @@ function startApp() {
       ${busy && html`<div role="status" style=${Object.assign({padding:'0 var(--space-3) var(--space-2)'}, S_CK_HINT)}>${busy.name}<div style=${{height:2,background:'var(--border-subtle)',marginTop:'var(--space-1)'}}><div style=${{height:2,width:Math.round(busy.n / busy.of * 100) + '%',background:'var(--accent)',transition:'width .15s'}}></div></div></div>`}
       ${!set && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.intro','A rule set is a list of rules you run again on every new version of the model. What you accept stays accepted, so next time you only look at what is new.')}</div>`}
       ${set && editSet && html`<${CkNameRow} value=${set.name} onChange=${function(v) { saveSet({name:v}); }} onDelete=${function() { d({t:A.SET_CHECKS, v:{sets:sets.filter(function(x) { return x.id !== set.id; }), active:null}}); setEditSet(false); }} />`}
+      ${set && set._sharedConflict && html`<div style=${{padding:'0 var(--space-3) var(--space-2)'}}><${SharedConflictResolver} item=${set} /></div>`}
       ${view && !editSet && html`<div style=${{padding:'0 var(--space-3) var(--space-2)',flexShrink:0}}>
         <div data-cc-ck-summary="1" style=${{fontSize:'var(--text-xs)',color:'var(--text-secondary)',marginBottom:'var(--space-2)'}}>${run.first ? _cc_t('check.sum.first','{n} results in {m} rules.',{n:run.results.length, m:Object.keys(run.rules).length}) : _cc_t('check.sum.again','{n} new and {m} solved since {date}.',{n:view.n.fresh, m:run.solved, date:new Date(run.before).toLocaleDateString()})}</div>
         <div style=${{display:'flex',gap:'var(--space-1)',flexWrap:'wrap',alignItems:'center'}}>${FILTERS.map(function(f) { return html`<button key=${f[0]} type="button" data-cc-ck-show=${f[0]} aria-pressed=${show === f[0] ? 'true' : 'false'} onClick=${function() { setShow(f[0]); }}
@@ -40066,10 +40066,13 @@ function startApp() {
       title:_cc_t('sharedConflict.field.title','Title'), description:_cc_t('sharedConflict.field.description','Description'), category:_cc_t('sharedConflict.field.category','Category'),
       dueDate:_cc_t('sharedConflict.field.dueDate','Due date'), text:_cc_t('sharedConflict.field.text','Text'), resolved:_cc_t('sharedConflict.field.resolved','Resolved'),
       created:_cc_t('sharedConflict.field.created','Created'), deleted:_cc_t('sharedConflict.field.deleted','Deleted'),
-      deniedReason:_cc_t('sharedConflict.field.deniedReason','Deny reason')})[f] || f;
+      deniedReason:_cc_t('sharedConflict.field.deniedReason','Deny reason'), d:_cc_t('check.undo','Decision'), note:_cc_t('check.rep.note','Note'), item:_cc_t('sharedConflict.field.item','This list')})[f] || f;
   }
   function _ccSharedValueLabel(f, v) {
-    if (v == null || v === '') return _cc_t('sharedConflict.empty','(empty)');
+    if (f === 'd') return !v ? _cc_t('check.st.open','Open') : (v.d === 'ok' ? _cc_t('check.st.ok','Accepted') : _cc_t('check.st.fix','To fix')) + (typeof v.val === 'number' ? ' (' + v.val.toFixed(2) + ')' : '');
+    if (v == null) return f === 'item' ? _cc_t('sharedConflict.deletedIt','Deleted') : _cc_t('sharedConflict.empty','(empty)');
+    if (v === '') return _cc_t('sharedConflict.empty','(empty)');
+    if (f === 'item') return v.name + ' · ' + (v.rules || v.rows || v.cols || []).length;
     if (f === 'status') return _ccStatusWord(v);
     if (typeof v === 'boolean') return v ? _cc_t('common.yes','Yes') : _cc_t('common.no','No');
     if (typeof v === 'object') return String(v.text || v.title || '…');
@@ -40115,7 +40118,7 @@ function startApp() {
             </div>
           </div>`;
         }
-        var free = c.field.indexOf(':') === -1 && c.field !== 'created' && c.field !== 'deleted' && c.field !== 'resolved';
+        var free = c.field.indexOf(':') === -1 && ['created', 'deleted', 'resolved', 'd', 'item'].indexOf(c.field) === -1;
         var draft = drafts[c.field] != null ? drafts[c.field] : '';
         function setDraft(v){ var n = Object.assign({}, drafts); n[c.field] = v; setDrafts(n); }
         return html`<div key=${c.field} data-cc-shared-field=${c.field} style=${{display:'flex',flexDirection:'column',gap:'var(--space-1)'}}>

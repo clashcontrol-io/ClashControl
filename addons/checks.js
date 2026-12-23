@@ -755,6 +755,7 @@
         l.forEach(function(it) { bad.add(it); });
         var all = x.other ? l.concat([x.other]) : l, first = l[0], p = first ? first.el.props || {} : {};
         var key = r.id + '|' + cat + '|' + (x.id != null ? x.id : all.length === 2 && x.other ? pairKey(l[0], x.other) : l.map(gid).sort().slice(0, 40).join('|'));
+        key = short(key, r.id + '|' + cat + '|');
         if (seen[key]) key += '|' + (++seen[key]); else seen[key] = 1;
         var b = first && first.b;
         out.results.push({ k: key, r: r.id, c: cat, sev: r.sev && r.sev !== 'auto' ? r.sev : x.sev || 'major',
@@ -762,7 +763,7 @@
           name: x.text && !first ? x.text : p.longName && isRoom(first) ? roomName(first) : p.name || (first ? '#' + first.el.expressId : ''), type: p.ifcType || '', storey: p.storey || '', model: first ? first.m.name : '',
           other: x.other ? { name: (x.other.el.props || {}).name || '', type: (x.other.el.props || {}).ifcType || '' } : null,
           val: x.val === undefined ? null : x.val, lim: x.lim === undefined ? null : x.lim, kind: x.kind || (/^(gap|reach|front)$/.test(r.kind) || cat === 'above' || cat === 'below' ? 'l' : r.key ? keyKind(ctx, r.key) : null), unit: x.unit || '', text: x.text || '',
-          at: all.length > 6 ? '' : [r.id, cat, x.text || ''].concat(all.map(placeOf)).join('|'),
+          at: all.length > 6 ? '' : short([r.id, cat, x.text || ''].concat(all.map(placeOf)).join('|'), r.id + '|'),
           pt: b ? [(b[0] + b[3]) / 2 + ctx.origin[0], (b[1] + b[4]) / 2 + ctx.origin[1], (b[2] + b[5]) / 2 + ctx.origin[2]] : null });
         rec.found++;
       };
@@ -786,18 +787,26 @@
     var c = [0, 1, 2].map(function(i) { return Math.floor((it.b[i] + it.b[i + 3]) * 50 + .33) + '/' + Math.floor((it.b[i + 3] - it.b[i]) * 100 + .33); });
     return ((it.el.props || {}).ifcType || '').replace('StandardCase', '') + c.join(',');
   }
+  // Long keys (a group of elements) as a hash: keys are shared and stored.
+  /** @param {string} s @param {string} head */
+  function short(s, head) {
+    if (s.length <= 160) return s;
+    var a = 0x811c9dc5, b = 5381;
+    for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) + c | 0; }
+    return head + '#' + (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length.toString(36);
+  }
   function now() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
   function tick() { return new Promise(function(r) { setTimeout(r, 0); }); }
 
   // ── Decisions ────────────────────────────────────────────────────
-  // decisions: {key: {d:'ok'|'fix', by, at, note, val}}. A decision counts as
+  // decisions: {key: {d:'ok'|'fix', by, at, note, val, pl: place}}. A decision counts as
   // long as the thing decided about is the same: when the value has moved
   // (5 %, or another text) the result is open again, marked 'changed', with
   // the old decision still readable.
   /** @param {any} res @param {any} dec @returns {'open'|'ok'|'fix'|'changed'} */
   function status(res, dec) {
     var d = dec && dec[res.k];
-    if (!d) return 'open';
+    if (!d || !d.d) return 'open';
     var a = d.val, b = res.val;
     var moved = typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) > Math.max(.002, .05 * Math.max(Math.abs(a), Math.abs(b))) : String(a == null ? '' : a) !== String(b == null ? '' : b);
     return moved ? 'changed' : d.d;
@@ -805,16 +814,17 @@
   // Compares a run with the one before: what is new, what is gone. `last` =
   // {at, seen:{key: first seen}, info:{key: name}}; a rule that did not run
   // (off, cannot run, other set) says nothing about its old results.
-  /** @param {any} last @param {any} out */
-  function compare(last, out) {
+  /** @param {any} last @param {any} out @param {any} [dec] the decisions: a colleague's say where they belong */
+  function compare(last, out, dec) {
     var before = (last && last.seen) || {}, seen = /** @type {any} */ ({}), fresh = /** @type {any} */ ({}), solved = /** @type {string[]} */ ([]), first = !last,
       // a model is missing this time: its results are not solved, only not seen
       fewer = !!(last && last.models > (out.models || []).length && out.models);
     // Same place, other GlobalId: the result keeps the key it had, and with it its decision.
-    var here = new Set(out.results.map(function(/** @type {any} */ r) { return r.k; })), was = (last && last.place) || {}, place = /** @type {any} */ ({});
+    var here = new Set(out.results.map(function(/** @type {any} */ r) { return r.k; })), was = Object.assign({}, last && last.place), place = /** @type {any} */ ({});
+    Object.keys(dec || {}).forEach(function(k) { if (dec[k].pl) was[dec[k].pl] = k; });
     out.results.forEach(function(/** @type {any} */ r) {
       var old = r.at && was[r.at];
-      if (old && !before[r.k] && !here.has(old)) { here.add(old); r.k = old; }
+      if (old && !before[r.k] && !(dec && dec[r.k]) && !here.has(old)) { here.add(old); r.k = old; }
       if (r.at) place[r.at] = r.k;
     });
     out.results.forEach(function(/** @type {any} */ r) { seen[r.k] = before[r.k] || out.at; if (!first && !before[r.k] && ranBefore(last, r.r)) fresh[r.k] = true; });

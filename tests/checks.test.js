@@ -225,6 +225,10 @@ test('new GlobalIds in the next version: results keep their key and their decisi
   assert.equal(Object.keys(cmp.fresh).length, 1);
   assert.equal(cmp.solved.length, 0);
   assert.deepEqual(b.results.map((r) => C.status(r, dec)).sort(), ['ok', 'open', 'open', 'open']);
+  // a colleague who never ran it: the shared decision says where it belongs
+  const c = await run(later, rule), pl = a.results[1].at;
+  C.compare(null, c, { [a.results[1].k]: { d: 'ok', val: null, pl } });
+  assert.equal(c.results.filter((r) => C.status(r, dec) === 'ok').length, 1);
   // a model that is not open now has solved nothing
   const none = await run([el('IfcWall', null)], rule); none.models = [];
   assert.equal(C.compare({ at: 1, models: 1, seen: first.seen, place: first.place, ran: ['r'] }, none).solved.length, 0);

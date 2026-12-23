@@ -28,6 +28,12 @@ function app(user) {
       case 'ADD_VIEWPOINT': st = Object.assign({}, s, { viewpoints: s.viewpoints.concat([a.v]) }); break;
       case 'UPD_VIEWPOINT': st = Object.assign({}, s, { viewpoints: s.viewpoints.map((x) => x.id === a.id ? Object.assign({}, x, a.u) : x) }); break;
       case 'DEL_VIEWPOINT': st = Object.assign({}, s, { viewpoints: s.viewpoints.filter((x) => x.id !== a.id) }); break;
+      case 'SET_CHECKS': st = Object.assign({}, s, { checks: Object.assign({}, s.checks, a.v) }); break;
+      case 'DECIDE_CHECKS': {
+        const dec = Object.assign({}, (s.checks || {}).decisions);
+        a.v.forEach((x) => { if (a.dec) dec[x.k] = Object.assign({ val: x.val, pl: x.pl }, a.dec); else delete dec[x.k]; });
+        st = Object.assign({}, s, { checks: Object.assign({}, s.checks, { decisions: dec }) }); break;
+      }
       default: break;
     }
   }
@@ -294,4 +300,44 @@ test('undo of a run\'s issue changes (CLASH_BATCH_RESTORE issuePrev) is shared a
   const prev = { clashes: a.st.clashes, issues: [{ id: 'iss_r', title: 'Duct', status: 'resolved', comments: [{ id: 'rc1', text: 'Resolved by re-check' }] }] };
   a.sess.note({ t: 'CLASH_BATCH_RESTORE', prev: {}, keepIssueIds: null, issuePrev: { iss_r: { status: 'open', comments: [] } } }, prev, null);
   assert.deepEqual(a.sess.outbox().map((r) => [r.target.key, r.field, r.value]), [['iss_r', 'status', 'open'], ['iss_r', 'comment:rc1', null]]);
+});
+
+test('model check: rule sets and decisions are shared, a double decision is a conflict for both', () => {
+  const a = app('ua'), b = app('ub');
+  a.act({ t: 'SET_CHECKS', v: { sets: [{ id: 's1', name: 'Doors', rules: [{ id: 'r', name: 'x' }] }], last: { s1: { at: 1 } } } });
+  a.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g1', val: 0.24, pl: 'here' }, { k: 'r||g2', val: null }], dec: { d: 'ok', by: 'Ann', at: 5, note: 'agreed' } });
+  assert.equal(a.sess.pending(), 5, 'one set, two decisions with a note; results stay local');
+  a.exchange(b);
+  assert.equal(b.st.checks.sets[0].name, 'Doors');
+  assert.equal(b.st.checks.last, undefined);
+  const got = b.st.checks.decisions['r||g1'];
+  assert.deepEqual([got.d, got.val, got.pl, got.note], ['ok', 0.24, 'here', 'agreed']);
+  assert.ok(got.by && got.at);
+  b.exchange(a);
+  assert.equal(a.st.checks.decisions['r||g1'].by, 'Ann');
+  // both decide the same one, differently, without seeing the other
+  a.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g3', val: 1 }], dec: { d: 'ok', by: 'Ann', at: 6, note: '' } });
+  b.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g3', val: 1 }], dec: { d: 'fix', by: 'Bob', at: 7, note: '' } });
+  a.exchange(b); b.exchange(a);
+  for (const u of [a, b]) { const x = u.st.checks.decisions['r||g3']; assert.equal(x._sharedConflict[0].field, 'd'); assert.equal(x.d, undefined, 'open until someone chooses'); }
+  const m = b.st.checks.decisions['r||g3']._sharedConflict[0];
+  b.sess.resolve({ kind: m.kind, key: m.key, field: m.field, value: m.heads.find((h) => h.value.d === 'ok').value });
+  b.exchange(a);
+  for (const u of [a, b]) { const x = u.st.checks.decisions['r||g3']; assert.equal(x.d, 'ok'); assert.equal(x._sharedConflict, undefined); }
+  // reopened, renamed and deleted
+  b.act({ t: 'DECIDE_CHECKS', v: [{ k: 'r||g1' }], dec: null });
+  b.act({ t: 'SET_CHECKS', v: { sets: b.st.checks.sets.map((x) => ({ ...x, name: 'All doors' })) } });
+  b.exchange(a);
+  assert.equal(a.st.checks.decisions['r||g1'], undefined); assert.equal(a.st.checks.sets[0].name, 'All doors');
+  a.act({ t: 'SET_CHECKS', v: { sets: [] } }); a.exchange(b);
+  assert.equal(b.st.checks.sets.length, 0);
+  const n = b.actions.length; b.sess.sync({ full: true });
+  assert.equal(b.actions.length, n, 'nothing new: no dispatch');
+});
+
+test('a decision on two thousand results writes the outbox once', () => {
+  let writes = 0;
+  const sess = SC.createSession({ src: 'x', userId: 'u', writer: 'w', projectKey: 'P', dispatch() {}, getState: () => ({}), storage: { length: 0, key: () => null, getItem: () => null, removeItem() {}, setItem() { writes++; } } });
+  sess.note({ t: 'DECIDE_CHECKS', v: Array.from({ length: 2000 }, (_, i) => ({ k: 'r|' + i })), dec: { d: 'ok', note: '' } }, {}, null);
+  assert.equal(sess.pending(), 2000); assert.equal(writes, 1);
 });

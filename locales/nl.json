@@ -2717,6 +2717,7 @@
     "deny.saveReason": "Opslaan",
     "deny.cancel": "Annuleren",
     "sharedConflict.field.deniedReason": "Reden van afwijzing",
+    "sharedConflict.field.item": "Deze lijst",
     "bucket.penetration": "{n} rechte doorvoeringen (wand / vloer)",
     "bucket.fitting": "{n} vlak ingebouwde eindelementen",
     "bucket.penetrationHint": "Een kanaal, leiding of kabelgoot gaat recht door een wand, vloer of bekleding en steekt aan beide kanten uit (Detectieregels → Uitzonderingen en vereiste sparingen). Een doorvoering zonder sparing of reservering blijft in de review als die controle aan staat",

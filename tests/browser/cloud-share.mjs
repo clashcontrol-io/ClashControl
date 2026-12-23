@@ -410,6 +410,29 @@ try {
     await A.waitForFunction((k) => window._ccCloudShare.status().pid === k, pid, { timeout: 30_000 }).catch(() => {});
   }
 
+  // ── model check (§21.74): a rule set and its decisions reach the teammate ──
+  await A.evaluate(() => {
+    window._ccDispatch({ t: 'SET_CHECKS', v: { sets: [{ id: 'team', name: 'Team set', rules: [{ id: 'w', name: 'Walls', kind: 'value', key: 'WindLoad', op: 'set', on: [{ mode: 'add', type: 'IfcWall' }] }] }], active: 'team' } });
+    window._ccDispatch({ t: 'TAB', v: 'check' });
+  });
+  await A.click('[data-cc-ck-run]'); await A.waitForFunction(() => window._ccLatestState.checkRun);
+  await A.evaluate(() => { const s = window._ccLatestState; window._ccModelCheck.decide(s, s.checkRun.results.slice(0, 2), 'ok', 'agreed'); });
+  await settle(A); await pull(B);
+  await B.evaluate(() => window._ccDispatch({ t: 'TAB', v: 'check' }));
+  await B.click('[data-cc-ck-run]'); await B.waitForFunction(() => window._ccLatestState.checkRun);
+  const ck = await B.evaluate(() => { const s = window._ccLatestState; return { ok: window._ccModelCheck.view(s).n.ok, by: Object.values(s.checks.decisions).map((x) => x.by + ':' + x.note) }; });
+  check(ck.ok === 2 && ck.by.every((x) => x === 'Alice:agreed'), "B opens A's rule set and sees A's two decisions, with name and note", JSON.stringify(ck));
+  // both decide the same result at the same time
+  for (const [P, what] of [[A, 'ok'], [B, 'fix']]) await P.evaluate((w) => { const s = window._ccLatestState; window._ccModelCheck.decide(s, [s.checkRun.results[2]], w, ''); }, what);
+  await settle(A); await settle(B); await pull(A); await pull(B);
+  const k3 = await B.evaluate(() => window._ccLatestState.checkRun.results[2].k);
+  const both = await Promise.all([A, B].map((P) => P.evaluate((k) => ((window._ccLatestState.checks.decisions[k] || {})._sharedConflict || []).length, k3)));
+  check(both[0] === 1 && both[1] === 1, 'two different decisions at once: both see the conflict', JSON.stringify(both));
+  if (!await B.locator('[data-cc-shared-resolver]').count()) for (let i = 0; i < 3 && !await B.locator('[data-cc-shared-resolver]').count(); i++) await B.locator('[data-cc-ck-rule] button[aria-expanded=false]').first().click();
+  await B.locator('[data-cc-shared-use]').first().click();
+  await settle(B); await pull(A);
+  check((await Promise.all([A, B].map((P) => P.evaluate((k) => { const x = window._ccLatestState.checks.decisions[k]; return !!x.d && !x._sharedConflict; }, k3)))).every(Boolean), 'choosing one settles it for both');
+
   // ── never the old rejection path ──
   for (const [P, who] of [[A, 'A'], [B, 'B']]) {
     const t = await P.evaluate(() => window.__toasts);

@@ -161,7 +161,7 @@ self.addEventListener('fetch', function(e) {
       fetch(e.request).then(function(response) {
         if (response.status === 200) {
           var clone = response.clone();
-          caches.open(CACHE).then(function(cache) { cache.put(e.request, clone); });
+          caches.open(CACHE).then(function(cache) { return cache.put(e.request, clone); }).catch(function() {}); // storage full: next time
         }
         return response;
       }).catch(function() {
@@ -184,7 +184,7 @@ self.addEventListener('fetch', function(e) {
             parsedUrl.pathname.indexOf('/addons/') === 0;
           if (ALLOWED_CDN_HOSTS[host] || sameOriginAddon) {
             var clone = response.clone();
-            caches.open(CACHE).then(function(cache) { cache.put(e.request, clone); });
+            caches.open(CACHE).then(function(cache) { return cache.put(e.request, clone); }).catch(function() {}); // storage full: next time
           }
         }
         return response;
