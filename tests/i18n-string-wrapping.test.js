@@ -128,7 +128,7 @@ test('AI requests carry the UI locale', () => {
 });
 
 test('addons use a guarded _cc_t passthrough, never a hard dependency', () => {
-  for (const f of ['smart-bridge', 'revit-bridge', 'pwa', 'shared-project', 'training-data']) {
+  for (const f of ['smart-bridge', 'revit-bridge', 'pwa', 'shared-project', 'local-engine', 'training-data']) {
     const a = read('addons/' + f + '.js');
     assert.ok(/function _i18n\(key, en, vars\) \{\s*\n\s*if \(typeof window\._cc_t === 'function'\) return window\._cc_t\(key, en, vars\);/.test(a), f + ' passthrough');
     assert.ok(/_i18n\('/.test(a), f + ' should use it');

@@ -13,6 +13,7 @@ const root = path.join(__dirname, '..');
 const src = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const localeLoader = fs.readFileSync(path.join(root, 'locales', 'loader.js'), 'utf8');
 const regLoader = fs.readFileSync(path.join(root, 'regulations', 'loader.js'), 'utf8');
+const localEngine = fs.readFileSync(path.join(root, 'addons', 'local-engine.js'), 'utf8');
 const dq = fs.readFileSync(path.join(root, 'addons', 'data-quality.js'), 'utf8');
 
 test('the IFC worker is built from the same extraction functions the fallback calls', () => {
@@ -60,9 +61,11 @@ test('space boundaries persist in the geo cache and are drawn on the rooms layer
   assert.match(dq, /window\._ccSpaceAdjacency\(modelId\)/);
 });
 
-test('suggestion groups set to "exclude" are not clash sources (both sweeps)', () => {
+test('suggestion groups set to "exclude" are not clash sources (browser sweeps + local engine, gate fails closed)', () => {
   const skip = /if \(typeof _ccRoleExcluded === 'function' && _ccRoleExcluded\(el, rules\)\) return;/g;
   assert.equal((src.match(skip) || []).length, 2, 'JS and Wasm sweep');
+  assert.match(localEngine, /window\._ccRoleExcluded\(el, rules\)\) return;/);
+  assert.match(localEngine, /Left-out suggestion groups need the core role filter/);
   assert.match(src, /hideProvidedOpenings:true, roleChoices:\{\}, hideContacts:true,/);
   assert.match(src, /window\._ccRoleExcluded = _ccRoleExcluded;/);
 });

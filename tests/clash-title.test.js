@@ -1,6 +1,6 @@
 'use strict';
 // Default clash titles: one shared implementation (clash-classification-core.js)
-// used by the browser engine and (via the stored title) BCF.
+// used by the browser engine, the local engine and (via the stored title) BCF.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -125,9 +125,77 @@ test('re-runs carry AI and user titles but regenerate default ones', () => {
   assert.equal(by(3).title, 'My own wording');
 });
 
+test('local-engine converter + annotation titles a pair exactly like the browser engine', () => {
+  const src = read('addons/local-engine.js');
+  const start = src.indexOf('function _clashFromEngineResult(c, elA, elB, mA, mB, rules) {');
+  const end = src.indexOf('\n  function _detectOnLocalEngine(', start);
+  assert.ok(start !== -1 && end !== -1, 'converter not found');
+  const prevWindow = globalThis.window;
+  globalThis.window = { _ccClashClassificationCore: core };
+  try {
+    const convert = new Function('THREE', src.slice(start, end) + '\n return _clashFromEngineResult;')({});
+    const mep = { id: 'm1', name: 'MEP', discipline: 'mep' };
+    const arc = { id: 'm2', name: 'ARC', discipline: 'architectural' };
+    const duct = { expressId: 11, props: { ifcType: 'IfcDuctSegment', name: 'Supply duct L0', storey: 'Level 0' } };
+    const wall = { expressId: 12, props: { ifcType: 'IfcWall', name: 'Corridor wall L0', storey: 'Level 0' } };
+    // The engine may name either element "A": both orders must title identically.
+    const l1 = convert({ type: 'hard', distance: -40, point: [0, 0, 0] }, duct, wall, mep, arc, {});
+    const l2 = convert({ type: 'hard', distance: -40, point: [0, 0, 0] }, wall, duct, arc, mep, {});
+    for (const l of [l1, l2]) {
+      l.roleA = core.elementRole(l.elemAType, { discipline: l.disciplines[0] });
+      l.roleB = core.elementRole(l.elemBType, { discipline: l.disciplines[1] });
+      l.opening = 'partial'; // what _ccAnnotateClashes stamps
+      core.applyDefaultTitle(l);
+    }
+    // Browser-engine clash object for the same pair (fields as _buildClashBase writes them).
+    const browser = {
+      type: 'hard', elemAType: 'IfcWall', elemBType: 'IfcDuctSegment', elemAName: 'Corridor wall L0', elemBName: 'Supply duct L0',
+      elemAStorey: 'Level 0', elemBStorey: 'Level 0', roleA: 'architectural', roleB: 'mep-main', opening: 'partial', selfClash: false,
+      title: 'Wall × Duct Segment',
+    };
+    core.applyDefaultTitle(browser);
+    assert.equal(l1.title, 'Supply duct L0 through Corridor wall L0 — opening too small');
+    assert.equal(l1.title, l2.title);
+    assert.equal(l1.title, browser.title);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
+test('_ccAnnotateClashes (local-engine results) regenerates the title once roles + opening are known', () => {
+  const idx = read('index.html');
+  const start = idx.indexOf('  function _ccApplyDefaultTitle(c) {');
+  const end = idx.indexOf('  // ── Provision for void: is a clash', start);
+  assert.ok(start !== -1 && end !== -1, 'annotate block not found');
+  const prevWindow = globalThis.window;
+  globalThis.window = { _ccClashClassificationCore: core };
+  try {
+    const run = new Function('_ccRoleOfElement', '_ccOpeningStatusForPair',
+      idx.slice(start, end) + '\n return _ccAnnotateClashes;')(
+      (el, m) => core.elementRole(el.props.ifcType, { discipline: m.discipline }),
+      () => 'partial');
+    const mep = { id: 'm1', discipline: 'mep', elements: [{ expressId: 11, props: { ifcType: 'IfcDuctSegment' } }] };
+    const arc = { id: 'm2', discipline: 'architectural', elements: [{ expressId: 12, props: { ifcType: 'IfcWall' } }] };
+    const c = clash({ modelAId: 'm1', modelBId: 'm2', elemA: 11, elemB: 12, title: 'Duct Segment × Wall' });
+    delete c.opening;
+    run([c], [mep, arc]);
+    assert.equal(c.opening, 'partial');
+    assert.equal(c.title, 'Supply duct L0 through Corridor wall L0 — opening too small');
+    const user = clash({ modelAId: 'm1', modelBId: 'm2', elemA: 11, elemB: 12, title: 'Renamed by user' });
+    run([user], [mep, arc]);
+    assert.equal(user.title, 'Renamed by user');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+});
+
 test('wiring: both engines and the row UI use the shared core', () => {
   const idx = read('index.html');
   assert.match(idx, /_ccApplyDefaultTitle\(clashes\[clashes\.length - 1\]\);/);
+  assert.match(idx, /function _ccAnnotateClashes[\s\S]{0,3000}_ccApplyDefaultTitle\(c\);/);
   assert.match(idx, /isDefaultTitle:function\(c\)/);
   assert.match(idx, /_pc\.typePairTitle\(it\.elemAType, it\.elemBType/);
+  const le = read('addons/local-engine.js');
+  assert.match(le, /_cls\.applyDefaultTitle\(out\)/);
+  assert.doesNotMatch(le, /function nice\(t\)/, 'local engine must not keep its own title formatter');
 });

@@ -169,7 +169,10 @@ test('WASM broad phase input: non-physical elements are never handed to the swee
   assert.equal(seen, 3);
 });
 
-test('the snapshot context skips them too; spaces keep their own switch', () => {
+test('the local-engine payload and the snapshot context skip them too; spaces keep their own switch', () => {
+  const le = fs.readFileSync(path.join(__dirname, '..', 'addons', 'local-engine.js'), 'utf8');
+  assert.match(le, /var _NON_PHYSICAL = \{ IfcVirtualElement: 1, IfcAnnotation: 1, IfcGrid: 1 \};/);
+  assert.match(le, /if \(el\.props && _NON_PHYSICAL\[el\.props\.ifcType\]\) return;/);
   assert.match(html, /t === 'IfcOpeningStandardCase' \|\| _ccIsNonPhysicalEl\(el\)\) return;/);
   const isNp = new Function(np + '\nreturn _ccIsNonPhysicalEl;')();
   assert.equal(isNp({ props: { ifcType: 'IfcSpace' } }), false);

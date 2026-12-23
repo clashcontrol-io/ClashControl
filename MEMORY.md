@@ -47,7 +47,7 @@ These are permanent. Add rows; don't remove them.
 | founding | Single `index.html` app, no build step | Zero setup; transparency; easy to fork/inspect |
 | founding | Three.js r128 pinned — *superseded 2026-06-08 (next row)* | API stability at the time |
 | 2026-06-08 | Three.js r128 → r180 as ESM via import map (#595, v5.19.12) | Unblocks modern-Three features (splat dedup, BatchedMesh, future WebGPU); post-r155 color mgmt/lighting explicitly re-tuned |
-| founding | In-browser engine = AABB broad-phase + BVH tri-tri narrow-phase (not "OBB"; orientation only via slimline-axis prune). WASM accelerators optional. | Tri-tri is the browser sweet spot (kills AABB false positives on rotated members, fast, WASM path). Escalating buys speed, not more-correct geometry — see `docs/IMPROVEMENT_PLAN.md` CW-1 for making it genuinely more exact |
+| founding | In-browser engine = AABB broad-phase + BVH tri-tri narrow-phase (not "OBB"; orientation only via slimline-axis prune). WASM accelerators optional. `local-engine.js` escalates to the Python server running the **identical** Möller tri-tri + BVH algorithm (Numba/multiprocess/KD-tree) — NOT solid boolean ops (corrected 2026-07-13 after reading `intersection.py`) | Tri-tri is the browser sweet spot (kills AABB false positives on rotated members, fast, WASM path). Escalating buys speed, not more-correct geometry — see `docs/IMPROVEMENT_PLAN.md` CW-1 for making it genuinely more exact |
 | founding | CDN deps pinned with SRI hashes | Reproducibility; integrity |
 | founding | Addons pattern (`addons/*.js` IIFE) | Keeps core lean; optional features don't block load |
 | founding | Preact/React via CDN UMD (not ESM) | No bundler; works with inline htm |
@@ -182,14 +182,19 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 - **First paint after the first detection compiles 3 new shader programs** (1 lambert + 2 basic: ghost/highlight variants) — ~0.9 s of GPU-side idle on SwiftShader (perf-local `uiMs`), ms on real GPUs. Not pre-warmed (the program keys depend on render style/ghosting); if it ever matters, `renderer.compileAsync` with the exact materials.
 - **Unkeyed siblings after conditional htm children remount** (htm drops false/null children, shifting indices): the ViewCube got a new WebGL context + shaders at every detection start (seconds on SwiftShader). Key components that own GPU/expensive state.
 
-### Localhost bridges (Connector :19780, Smart Bridge :19802/:19803)
+### Localhost bridges (Engine :19800/:19801, Connector :19780, Smart Bridge :19802/:19803)
 - **One policy in all three servers (and the legacy SmartBridge repo):** `Host` must be loopback (421); an `Origin` header, when present, must **exactly** match `https://www.clashcontrol.io` / `https://clashcontrol.io` or it gets `403` *before any work* (CORS only hides a response — a text/plain cross-site POST still executes, which is how `POST /update` / `/detect` / `/llm-config` were reachable from any site); `localhost` is **not** trusted by default (opt in with `CC_ENGINE_ALLOWED_ORIGINS` / `CLASHCONTROL_ALLOWED_ORIGINS`, exact origins, no wildcard); OPTIONS answers `Access-Control-Allow-Private-Network: true`; browser traffic needs a 1 h in-memory token from `POST /pair` (`X-CC-Pairing-Token`, `?cc_token=` on WebSockets; `/status` stays open). Origin-less callers (MCP stdio server, curl, the legacy REST↔MCP relay) are local tooling and need no token. Specs: `docs/CONNECTOR_PROTOCOL.md` §Pairing; server code `bridge-security.js`, Engine `pairing.py`, Connector `PairingStore.cs`.
-- **Client side is `_ccRuntime.createBridgePairing` (`cc-runtime.js`)**, used by `revit-bridge.js`, `smart-bridge.js` and `index.html`'s `/chat` callers. Two traps found in testing: (1) Engine and Smart Bridge serve the WebSocket on a *different port* from HTTP, so `/pair` must be requested on the HTTP base (`wsUrl(url, pairBase)`); (2) a pre-pairing server answers the unknown `POST /pair` with a bare 404 **without CORS headers**, which the browser reports as a network error — the helper must then fall back to the original untokened request (tested against the real old binaries in Chromium). Never add a custom header to requests aimed at a legacy server: its preflight would fail.
+- **Client side is `_ccRuntime.createBridgePairing` (`cc-runtime.js`)**, used by `local-engine.js`, `revit-bridge.js`, `smart-bridge.js` and `index.html`'s `/chat` callers. Two traps found in testing: (1) Engine and Smart Bridge serve the WebSocket on a *different port* from HTTP, so `/pair` must be requested on the HTTP base (`wsUrl(url, pairBase)`); (2) a pre-pairing server answers the unknown `POST /pair` with a bare 404 **without CORS headers**, which the browser reports as a network error — the helper must then fall back to the original untokened request (tested against the real old binaries in Chromium). Never add a custom header to requests aimed at a legacy server: its preflight would fail.
 - **Rollout order matters:** ship the web app first (it works with old *and* new servers); a new server with a stale cached page answers 401 until the tab is reloaded. Released binaries stay vulnerable until users update — the legacy SmartBridge repo got a source fix only (no release).
 - Connector tests need only the .NET SDK: `dotnet run --project tests/WsSecurity` (compiles the real `WebSocketServer.cs`). `security-guard.yml` also greps the `AllowedOrigins` block for `"null"`, `"*"` and any localhost/127.0.0.1/[::1].
 
-### Separate clash engine: removed
-- Slower than the browser, in Python and in Rust (INTERNALS §21.72). Don't bring it back without a measurement.
+### Local engine (Python, `ClashControlEngine` repo)
+- The engine returns `distance` in **mm**; don't multiply by 1000 again (fixed 2026-07-21). `maxGap`/`minGap` are also mm on the wire.
+- **Rule fields the engine ignores server-side:** `excludeTypes`, `excludeTypePairs`, `toleranceByTypePair`, `duplicates`, `excludeSelf` and `minOverlapVolM3`.
+  - `_applyClientSideRuleFilters` re-applies them.
+  - `window._ccLocalEngineCanHandle` fails closed: `changeAware`, per-pair tolerance > maxGap, semantic filter, or a non-'all'/single scope → run in the browser.
+  - The gate is a **hand-maintained snapshot**; keep it in sync with the Engine repo.
+- **Distance/depth parity:** ClashControlEngine PR #28 ports the browser's edge-edge + 0-on-intersect/contained clearance and vertex-inside depth (`depth_semantics` per clash). Same algorithm, not bit-identical (numpy vs f64 JS).
 
 ### IFC loader / worker / memory
 - **Don't remove the web-ifc WASM init 10s timeout.** The loader is "complex but working". Touch it only with the differential harness (`tests/browser/ifc-worker-fallback-differential.mjs`: 6 fixtures + cancellation) green before and after.
@@ -312,6 +317,10 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 - Restored models lack `visible: true`; a cull pass is skipped while the camera is unchanged, so new meshes keep the default `visible` until the camera moves (sub-pixel LOD only).
 - Restore wall time is dominated by native/GPU-process work (frames, shader setup), not `_geoDeserialize`.
 
+**Local engine / `ClashControlEngine` repo:**
+- CW-1b `manifold3d` exact-volume tier. Server-side application of the ignored rule fields (`excludeTypes`, `excludeTypePairs`, `toleranceByTypePair`, `duplicates`, `excludeSelf`, `minOverlapVolM3`); semantic-filter payload parity.
+- V7 P1.1: consume `/status` `protocolVersion`/`capabilities` instead of the hand-maintained gate. V7 P0.6 e2e geometry parity fixture.
+
 **docs/V7_RELEASE_PLAN.md:** branch protection (repo admin), real IFC corpus (licensed files), malformed-IFC robustness, BCF import fidelity.
 
 **Memory architecture (V7 P6):** ~39 remaining `element.meshes[]` consumers (a GeometryStore is needed for diff/export/dispose; `_geoSerialize` needs a round-trip test); `storageDetectCaches` soak (Safari/FF); `memorySafeLoad` off; P6.4 WASM streaming cursor; wire `_ccEnsureModelActive` into detection scope (still no callers); persist parked state; residual 1.44× restore heap ratio.
@@ -346,7 +355,7 @@ Keep every entry unless it's truly obsolete. Add a note when something gets fixe
 
 ## Active Work
 
-- ~~2026-12-23: separate clash engine removed (browser is faster, measured; INTERNALS §21.72); big IFC files read from disk in Chrome / Edge, source files stored as files (§21.73); Revit GlobalId encoding fixed in ClashControlConnector (patch, needs push access there; ClashControlEngine can be archived).~~ (2026-12-23)
+- ~~2026-12-23: the installable Python clash engine stays as it is (owner's decision; INTERNALS §21.72); big IFC files read from disk in Chrome / Edge, source files stored as files (§21.73); Revit GlobalId encoding fixed in ClashControlConnector (patch, needs push access there).~~ (2026-12-23)
 - ~~2026-12-23: own AI instead of the built-in assistant, ClashControl as an MCP server with one command registry, headless mode (branch `claude/elegant-cori-7mrtsq`). INTERNALS §21.71.~~ (2026-12-23)
 - ~~2026-12-23: penetration depth far too large on L / U / I shapes (branch `claude/elegant-cori-7mrtsq`), found while evaluating rust-anything and signed distance fields; checked on the Schependomlaan subcontractor models (CC BY 4.0, not in the repo). INTERNALS §21.65.~~ (2026-12-23)
 - ~~2026-10-28: section lost on refresh / workspace switch, selection carried into another project → state-scope registry.~~ (2026-10-28)
