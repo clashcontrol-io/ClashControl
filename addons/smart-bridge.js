@@ -2080,8 +2080,9 @@
     list: function() { return _TOOLS.map(function(t) { return { name: t.name, description: t.description, inputSchema: _buildSchema(t.params) }; }); },
     call: function(name, args) {
       return new Promise(function(res) {
-        if (!Object.prototype.hasOwnProperty.call(handlers, name)) throw new Error('Unknown action: ' + name);
-        res(handlers[name](args || {}));
+        var run = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : null;
+        if (typeof run !== 'function') throw new Error('Unknown action: ' + name);
+        res(run(args || {}));
       });
     }
   };

@@ -193,7 +193,7 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          npm install --no-save playwright@1
+          npm install --no-save playwright@1 jszip@3.10.1
           npx playwright install --with-deps chromium
 
       - name: Run IFC worker vs. main-thread-fallback fingerprint differential
