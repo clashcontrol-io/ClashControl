@@ -45,7 +45,7 @@ function start() {
   if (process.getuid && process.getuid() === 0) args.push('--no-sandbox'); // Chrome refuses its sandbox as root (containers)
   const child = spawn(findBrowser(), args.concat(url.href), { stdio: 'ignore' });
   child.on('error', (e) => console.error('[SmartBridge] Headless browser:', e.message));
-  child.on('exit', (code) => console.error('[SmartBridge] Headless browser stopped (' + code + ').'));
+  child.on('exit', (code, signal) => console.error('[SmartBridge] The invisible browser stopped (' + (code == null ? signal : code) + '): ' + child.spawnfile + '. Set CLASHCONTROL_BROWSER to an installed Chrome or Edge.'));
   process.on('exit', () => child.kill());
   console.log('[SmartBridge] Headless: ' + url.origin + ', exports go to ' + exportDir);
   return child;

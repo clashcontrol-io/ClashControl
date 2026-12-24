@@ -331,7 +331,7 @@ async function handle(msg) {
 if (process.argv.includes('--headless')) {
   _bridgeFetch('/status').catch(() => {
     const own = process.pkg ? [] : [require('path').join(__dirname, 'smart-bridge-server.js')];
-    const child = require('child_process').spawn(process.execPath, own.concat('--headless'), { stdio: 'ignore' });
+    const child = require('child_process').spawn(process.execPath, own.concat('--headless'), { stdio: ['ignore', 'ignore', 'inherit'] });
     process.on('exit', () => child.kill());
     ['SIGTERM', 'SIGINT'].forEach((sig) => process.on(sig, () => process.exit(0)));
   });

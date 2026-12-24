@@ -239,6 +239,9 @@ jobs:
         run: node tests/browser/model-compare.mjs
 
       - name: ClashControl as an MCP server without a window — open, check, measure, walk, export; the Connect AI card
+        # not Playwright's own build: started without Playwright it has no sandbox on this runner
+        env:
+          CC_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
         run: node tests/browser/ai-first.mjs
 
       - name: Big IFC files read from disk without a copy; other browsers keep one and are told

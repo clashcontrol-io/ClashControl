@@ -2080,9 +2080,10 @@
     list: function() { return _TOOLS.map(function(t) { return { name: t.name, description: t.description, inputSchema: _buildSchema(t.params) }; }); },
     call: function(name, args) {
       return new Promise(function(res) {
-        var run = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : null;
-        if (typeof run !== 'function') throw new Error('Unknown action: ' + name);
-        res(run(args || {}));
+        // the name comes from outside: only our own list is ever called
+        var own = Object.keys(handlers).find(function(k) { return k === name; });
+        if (!own) throw new Error('Unknown action: ' + name);
+        res(handlers[own](args || {}));
       });
     }
   };
