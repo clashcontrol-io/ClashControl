@@ -16525,7 +16525,7 @@ function startApp() {
       a.href = URL.createObjectURL(blob);
       a.download = 'clashcontrol-'+versionId+'-'+new Date().toISOString().slice(0,10)+'.bcf';
       a.click();
-      URL.revokeObjectURL(a.href);
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 10000);
     });
   }
 

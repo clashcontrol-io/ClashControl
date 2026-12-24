@@ -34,16 +34,16 @@ function start() {
   // its own profile, kept between runs: projects and settings survive
   const profile = path.join(os.homedir(), '.clashcontrol', 'headless');
   const exportDir = path.resolve(process.env.CLASHCONTROL_EXPORT_DIR || '.');
-  fs.mkdirSync(path.join(profile, 'Default'), { recursive: true });
-  const prefsFile = path.join(profile, 'Default', 'Preferences');
-  let prefs = {};
-  try { prefs = JSON.parse(fs.readFileSync(prefsFile, 'utf8')); } catch (_) { /* first run */ }
-  prefs.download = Object.assign({}, prefs.download, { default_directory: exportDir, prompt_for_download: false });
-  fs.writeFileSync(prefsFile, JSON.stringify(prefs));
-  const args = ['--headless=new', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--window-size=1600,1000',
+  fs.mkdirSync(profile, { recursive: true });
+  fs.mkdirSync(exportDir, { recursive: true });
+  const args = ['--headless=new', '--remote-debugging-pipe', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--window-size=1600,1000',
     '--enable-unsafe-swiftshader', '--disable-features=LocalNetworkAccessChecks', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'];
   if (process.getuid && process.getuid() === 0) args.push('--no-sandbox'); // Chrome refuses its sandbox as root (containers)
-  const child = spawn(findBrowser(), args.concat(url.href), { stdio: 'ignore' });
+  const child = spawn(findBrowser(), args.concat(url.href), { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  // exports go straight to the folder: a question or warning about a download would never be seen
+  child.stdio.slice(3).forEach((p) => p.on('error', () => {}));
+  child.stdio[4].resume();
+  child.stdio[3].write(JSON.stringify({ id: 1, method: 'Browser.setDownloadBehavior', params: { behavior: 'allow', downloadPath: exportDir } }) + '\0');
   child.on('error', (e) => console.error('[SmartBridge] Headless browser:', e.message));
   child.on('exit', (code, signal) => console.error('[SmartBridge] The invisible browser stopped (' + (code == null ? signal : code) + '): ' + child.spawnfile + '. Set CLASHCONTROL_BROWSER to an installed Chrome or Edge.'));
   process.on('exit', () => child.kill());
