@@ -51,7 +51,7 @@ const REVERSIBLE = new Set([
   'run_detection', 'run_detection_ruleset', 'update_clash', 'create_issue',
   'update_issue', 'promote_clash_to_issue', 'ingest_detection_feedback',
   'create_project', 'switch_project', 'rename_model', 'toggle_model',
-  'save_model_check', 'run_model_check', 'decide_model_check',
+  'save_model_check', 'run_model_check', 'decide_model_check', 'add_slides',
   'mouse_in_view', 'press_key', 'use_control', 'open_model',
 ]);
 

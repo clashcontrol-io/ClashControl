@@ -509,6 +509,8 @@
       var v = vp[k];
       if (v === undefined || typeof v === 'function') return;
       if (typeof v === 'string' && (v.length > 4000 || /^data:/.test(v))) return;
+      // what a slide highlights: a very long list would make the record too large to share
+      if (k === 'show' && JSON.stringify(v).length > 12000) return;
       out[k] = v;
     });
     return JSON.parse(JSON.stringify(out));

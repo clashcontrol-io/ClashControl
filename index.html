@@ -17648,6 +17648,7 @@ function startApp() {
   var _resetView = null;
   var _highlightById = null;
   var _highlightRefs = null;
+  var _ccShown = null; // what _highlightRefs shows now, for a slide of this view
   var _fitToClashes = null;
   var _fitToElement = null;
   var _shiftPivotToElement = null; // recenter orbit pivot on an element (no camera move)
@@ -19439,6 +19440,7 @@ function startApp() {
         });
       }
       function _clearHighlightGroups() {
+        _ccShown = null;
         _ccReleaseForcedSpaces();
         _clearHlRef();
         if(outlineRef.current){scene.remove(outlineRef.current);outlineRef.current=null;}
@@ -19580,22 +19582,28 @@ function startApp() {
       // the discipline color, unchanged.
       var _PAIR_ROLE_COLOR = {A: 0xef4444, B: 0x22d3ee};
       // route: optional [[x, y, z]] walked from the first point to the last, drawn with it
-      _highlightRefs = function(refs, alsoGhost, route) {
+      _highlightRefs = function(refs, alsoGhost, route, route2) {
         if (!refs || !refs.length || !S.mg) return;
         _clearHighlightGroups();
+        _ccShown = {refs:refs, path:route, path2:route2};
         var combinedGrp = new THREE.Group();
         refs.forEach(function(ref){
           if (!ref || ref.expressId == null) return;
           var mesh = _findMeshByRef(ref.expressId, ref.modelId);
           if (!mesh) return;
           if (mesh.userData._ccSpace) _ccForceShowSpace(ref.expressId, ref.modelId || (mesh.parent && mesh.parent.userData && mesh.parent.userData.modelId));
-          var color = _PAIR_ROLE_COLOR[ref.role] != null ? _PAIR_ROLE_COLOR[ref.role]
+          var color = ref.color != null ? ref.color : _PAIR_ROLE_COLOR[ref.role] != null ? _PAIR_ROLE_COLOR[ref.role]
             : _discColorForModelId(ref.modelId || (mesh.parent && mesh.parent.userData && mesh.parent.userData.modelId));
           var sub = _buildHighlightGroupForMesh(mesh, color);
           if (sub) combinedGrp.add(sub);
+          if (ref.color != null && mesh.geometry) { // filled as well: an outline does not tell areas apart
+            var fill = new THREE.Mesh(mesh.geometry.clone(), new THREE.MeshBasicMaterial({color:color, transparent:true, opacity:0.45, depthWrite:false, side:THREE.DoubleSide}));
+            fill.applyMatrix4(mesh.matrixWorld); fill.renderOrder = 998; combinedGrp.add(fill);
+          }
         });
-        if (route && route.length > 1) {
-          var rMat = new THREE.MeshBasicMaterial({color:S.gz.color('--measure'), depthTest:false, transparent:true, opacity:0.95});
+        [route2, route].forEach(function(route, n) {
+          if (!route || route.length < 2) return;
+          var rMat = new THREE.MeshBasicMaterial({color:S.gz.color(n ? '--measure' : '--accent'), depthTest:false, transparent:true, opacity:0.95});
           var rPts = route.map(function(p) { return new THREE.Vector3(p[0], p[1] + 0.1, p[2]); }).filter(function(p, i, l) { return !i || p.distanceToSquared(l[i - 1]) > 1e-4; });
           rPts.forEach(function(p, i) {
             var last = !i || i === rPts.length - 1, dot = new THREE.Mesh(new THREE.SphereGeometry(last ? 0.18 : 0.05, 12, 8), rMat);
@@ -19605,7 +19613,7 @@ function startApp() {
             tube.position.copy(a).add(p).multiplyScalar(0.5); tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p.clone().sub(a).normalize());
             tube.renderOrder = 999; combinedGrp.add(tube);
           });
-        }
+        });
         if (combinedGrp.children.length) {
           scene.add(combinedGrp);
           hlRef.current = combinedGrp;
@@ -26053,7 +26061,7 @@ function startApp() {
         </div>
         ${s.viewpoints.length>0 && html`<div class="cc-overlay-chrome" style=${{padding:'var(--space-1)',maxHeight:160,overflowY:'auto',width:220}}>
           ${s.viewpoints.map(function(vp){return html`<div key=${vp.id} data-cc-viewpoint=${vp.id} style=${{borderBottom:'1px solid var(--border-subtle)'}}><div style=${{display:'flex',alignItems:'center',gap:'var(--space-1)',padding:'var(--space-1)',cursor:'pointer'}}
-            onClick=${function(){if(_restoreViewpoint)_restoreViewpoint(vp);}}>
+            onClick=${function(){_ccSlideShow(vp);}}>
             ${vp.snapshot && html`\x3Cimg src=${vp.snapshot} style=${{width:40,height:25,borderRadius:'var(--radius-xs)',objectFit:'cover',border:'1px solid var(--border)'}} />`}
             <div style=${{flex:1,minWidth:0}}>
               <div style=${{fontSize:'var(--text-xs)',color:'var(--text-primary)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${vp.name}</div>
@@ -35744,6 +35752,12 @@ function startApp() {
       case 'toofew': return (r.text ? r.text + ': ' : '') + _cc_t('check.res.toofew','{v} found, {lim} needed',{v:v, lim:lim});
       case 'toomany': return (r.text ? r.text + ': ' : '') + _cc_t('check.res.toomany','{v} found, at most {lim}',{v:v, lim:lim});
       case 'toofar': return _cc_t('check.res.toofar','{v} to walk to the exit, at most {lim}',{v:v, lim:lim}); case 'noexit': return r.val ? _cc_t('check.res.partexit','No way to an exit from {v} of its floor',{v:v}) : _cc_t('check.res.noexit','No way to an exit found');
+      case 'oneway': return _cc_t('check.res.oneway','There is only one way out');
+      case 'alone': return _cc_t('check.res.alone','{v} to walk before there are two ways out, at most {lim}',{v:v, lim:lim});
+      case 'nozone': return _cc_t('check.res.nozone','Is not in a fire compartment');
+      case 'toobig': return _cc_t('check.res.toobig','Compartment {name} is {v}, at most {lim}',{name:r.text, v:v, lim:lim});
+      case 'openfire': return _cc_t('check.res.openfire','Nothing between {pair}: open to {other}',{pair:r.text, other:o});
+      case 'weak': return r.val == null ? _cc_t('check.res.weakNone','No fire rating, {lim} needed between {pair}',{lim:lim, pair:r.text}) : _cc_t('check.res.weak','{v} fire rating, {lim} needed between {pair}',{v:v, lim:lim, pair:r.text});
       case 'nostorey': return _cc_t('check.res.nostorey','Has no storey');
       case 'above': return _cc_t('check.res.above','Starts {v} above the next storey after {lim}',{v:v, lim:lim});
       case 'below': return _cc_t('check.res.below','Ends {v} below storey {lim}',{v:v, lim:lim});
@@ -35765,10 +35779,11 @@ function startApp() {
   // What the user must know before reading "no results" as "fine".
   function _ccCkRemark(rec, rule) {
     return rec.problem ? _ccCkProblem(rec.problem) : !rec.checked ? _cc_t('check.noneToCheck','Nothing to check in these models')
-      : rec.other === 0 && rule && rule.kind === 'escape' ? _cc_t('check.noExit','No exit found, so nothing was checked. Choose the exits in the rule.')
+      : rec.other === 0 && rule && rule.kind === 'compartments' ? (rule.key ? _cc_t('check.noZone','No room says which compartment it is in, so nothing was checked') : _cc_t('check.noFire','No wall, door or floor has this fire rating, so nothing was checked'))
+      : rec.other === 0 && rule && /^(escape|twoways)$/.test(rule.kind) ? _cc_t('check.noExit','No exit found, so nothing was checked. Choose the exits in the rule.')
       : rec.other === 0 ? _cc_t('check.noOther','None of the other elements are in these models')
       : rec.unsure ? _cc_t('check.exitsUnsure','Look at the exits: which level is the ground is not certain')
-      : rec.skipped && rule && rule.kind === 'escape' ? _cc_t('check.partly','{n} of {m} rooms could not be checked, or only partly (shape, low ceiling, other floor level)',{n:rec.skipped, m:rec.checked})
+      : rec.skipped && rule && /^(escape|twoways)$/.test(rule.kind) ? _cc_t('check.partly','{n} of {m} rooms could not be checked, or only partly (shape, low ceiling, other floor level)',{n:rec.skipped, m:rec.checked})
       : rec.skipped ? _cc_t('check.noShape','{n} of {m} could not be checked: no usable shape',{n:rec.skipped, m:rec.checked}) : '';
   }
   function _ccCkKind(k) {
@@ -35778,7 +35793,8 @@ function startApp() {
       case 'gap': return _cc_t('check.kind.gap','Distance: stay clear of'); case 'reach': return _cc_t('check.kind.reach','Distance: must be near or touch');
       case 'front': return _cc_t('check.kind.front','Free space in front'); case 'inside': return _cc_t('check.kind.inside','Lies inside other elements');
       case 'holds': return _cc_t('check.kind.holds','Number of elements in a room'); case 'program': return _cc_t('check.kind.program','Rooms match a room list');
-      case 'escape': return _cc_t('check.kind.escape','Walking distance to an exit');
+      case 'escape': return _cc_t('check.kind.escape','Walking distance to an exit'); case 'twoways': return _cc_t('check.kind.twoways','Two separate ways out');
+      case 'compartments': return _cc_t('check.kind.compartments','Fire compartments');
       case 'storey': return _cc_t('check.kind.storey','Stands on its own storey'); case 'ids': return _cc_t('check.kind.ids','IDS file');
     }
     return k;
@@ -35812,9 +35828,9 @@ function startApp() {
   function _ccCkShow(s, refs, fly) {
     if (!refs.length) return;
     // outlined (rooms appear that way too); the other side of a pair in its own colour
-    if (refs.length <= 300 && _highlightRefs) _highlightRefs(fly.pair && refs.length === 2 ? refs.map(function(r, i) { return Object.assign({role:i ? 'B' : 'A'}, r); }) : refs, true, fly.path);
+    if ((refs.length <= 300 || fly.color) && _highlightRefs) _highlightRefs(fly.pair && refs.length === 2 ? refs.map(function(r, i) { return Object.assign({role:i ? 'B' : 'A'}, r); }) : refs, true, fly.path, fly.path2);
     else if (_ghostOthers) _ghostOthers(refs);
-    if (fly.pt && _flyToElements) _flyToElements(refs, fly.pt === true ? null : new THREE.Vector3(fly.pt[0], fly.pt[1], fly.pt[2]), fly.path);
+    if (fly.pt && _flyToElements) _flyToElements(refs, fly.pt === true ? null : new THREE.Vector3(fly.pt[0], fly.pt[1], fly.pt[2]), fly.path && fly.path.concat(fly.path2 || []));
     invalidate(3);
   }
   // Results → one issue; it carries the elements, so BCF, comments and 3D work.
@@ -35852,12 +35868,14 @@ function startApp() {
       var r = set.rules.find(function(q) { return q.id === x.r; }) || {}, dd = dec[x.k] || {};
       rows.push([r.name, _ccPrSevWord(x.sev), word[view.status.get(x)], _ccCkText(s, x, r), x.name, x.type, x.storey, x.model, dd.note, dd.by, day(dd.at), day(run.seen[x.k]), x.g.slice(0, 20).join(' ')]);
     });
-    window._ccChecks.xlsx(JSZip, [{name:_cc_t('check.rep.summary','Summary'), rows:sum, widths:[46, 40, 12, 12, 12, 12, 50]}, {name:_cc_t('check.rep.results','Results'), head:1, rows:rows, widths:[34, 10, 14, 48, 32, 18, 16, 24, 30, 16, 12, 12, 28]}])
+    window._ccChecks.xlsx(JSZip, [{name:_cc_t('check.rep.summary','Summary'), rows:sum, widths:[46, 40, 12, 12, 12, 12, 50]}, {name:_cc_t('check.rep.results','Results'), head:1, rows:rows, widths:[34, 10, 14, 48, 32, 18, 16, 24, 30, 16, 12, 12, 28]}].concat(set.rules.filter(function(r) { return ((run.rules[r.id] || {}).groups || []).length; }).map(function(r, i) {
+      return {name:_cc_t('check.kind.compartments','Fire compartments') + (i ? ' ' + (i + 1) : ''), head:1, rows:[[_cc_t('check.key.name','Name'), _cc_t('check.key.area','Area'), _cc_t('check.set.rooms','Rooms')].map(B)].concat(run.rules[r.id].groups.map(function(g) { return [g.name, Math.round(g.area * 100) / 100, g.refs.length]; })), widths:[34, 14, 12]};
+    })))
       .then(function(b) { _dlBlob(b, _ccCkFile(set.name, '.xlsx')); });
   }
 
   // for the AI commands (addons/smart-bridge.js)
-  window._ccModelCheck = {models:_ccCkModels, env:_ccCkEnv, run:_ccCkRun, view:_ccCkView, text:_ccCkText, decide:_ccCkDecide, starters:_ccCkStarters, column:_ccCkColName};
+  window._ccModelCheck = {models:_ccCkModels, env:_ccCkEnv, run:_ccCkRun, view:_ccCkView, text:_ccCkText, decide:_ccCkDecide, toSlides:_ccCkToSlides, slideOfView:_ccSlideOfView, slides:_ccSlides, starters:_ccCkStarters, column:_ccCkColName};
 
   // ── Fields ──
   var S_CK_IN = Object.assign({}, S_INPUT, {fontSize:'var(--text-xs)',padding:'var(--space-1) var(--space-2)',borderRadius:'var(--radius-sm)',minWidth:0});
@@ -35920,7 +35938,7 @@ function startApp() {
       style=${{display:'flex',flexDirection:'column',gap:'var(--space-3)',padding:'var(--space-3)',background:'var(--bg-secondary)',border:'1px solid var(--border)',borderRadius:'var(--radius-md)',margin:'var(--space-2) var(--space-3)'}}>
       <label style=${S_CK_LABEL}><span>${_cc_t('check.ruleName','Name')}</span><input data-cc-ck-name="1" value=${r.name} placeholder=${_ccCkKind(k)} onInput=${function(e) { set({name:e.target.value}); }} style=${S_CK_IN} /></label>
       <div style=${ROW}><${CkSelect} label=${_cc_t('check.whatCheck','What to check')} value=${k} onChange=${function(v) { set({kind:v}); }} options=${window._ccChecks.kinds.map(function(x) { return [x, _ccCkKind(x)]; })} /></div>
-      ${k !== 'program' && html`<${CkFilter} id="on" s=${s} keys=${props.keys} label=${k === 'holds' || k === 'escape' ? _cc_t('check.whichRooms','Which rooms') : _cc_t('check.which','Which elements')} value=${r.on} onChange=${function(v) { set({on:v}); }} />`}
+      ${k !== 'program' && html`<${CkFilter} id="on" s=${s} keys=${props.keys} label=${/^(holds|escape|twoways|compartments)$/.test(k) ? _cc_t('check.whichRooms','Which rooms') : _cc_t('check.which','Which elements')} value=${r.on} onChange=${function(v) { set({on:v}); }} />`}
       ${k === 'value' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}
         <${CkSelect} label=${_cc_t('check.condition','Condition')} value=${r.op || 'set'} onChange=${function(v) { set({op:v}); }} options=${_CC_CK_OPS.map(function(o) { return [o, _ccCkOp(o)]; })} />
         ${!/^(set|unset)$/.test(r.op || 'set') && html`<label style=${Object.assign({flex:'1 1 7rem'}, S_CK_LABEL)}><span>${_cc_t('check.value','Value')}</span><input data-cc-ck-val="1" value=${r.val == null ? '' : r.val} onInput=${function(e) { set({val:e.target.value}); }} style=${S_CK_IN} /></label>`}</div>
@@ -35928,8 +35946,8 @@ function startApp() {
       ${k === 'agree' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}<${CkSelect} label=${_cc_t('check.condition','Condition')} value=${r.op || 'is'} onChange=${function(v) { set({op:v}); }} options=${['is','isnt','gte','lte','has'].map(function(o) { return [o, _ccCkOp(o)]; })} />${key('key2', _cc_t('check.property2','Other property'))}</div>`}
       ${k === 'alike' && html`<div style=${ROW}>${key('by', _cc_t('check.sameBy','Elements with the same'))}${key('key', _cc_t('check.sameKey','have the same'))}</div>`}
       ${k === 'unique' && html`<div style=${ROW}>${key('key', _cc_t('check.property','Property'))}</div><label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!r.perModel} onChange=${function(e) { set({perModel:e.target.checked}); }} />${_cc_t('check.perModel','Look at each model on its own')}</label>`}
-      ${/^(gap|reach|front|inside|holds|escape)$/.test(k) && html`<${CkFilter} id="to" s=${s} keys=${props.keys} value=${r.to} onChange=${function(v) { set({to:v}); }}
-        label=${k === 'gap' ? _cc_t('check.to.gap','Stay clear of') : k === 'reach' ? _cc_t('check.to.reach','Must be near') : k === 'front' ? _cc_t('check.to.front','What must not stand in front') : k === 'inside' ? _cc_t('check.to.inside','Lie inside') : k === 'escape' ? _cc_t('check.to.escape','Exits: doors or rooms') : _cc_t('check.to.holds','Elements to count')} />`}
+      ${/^(gap|reach|front|inside|holds|escape|twoways)$/.test(k) && html`<${CkFilter} id="to" s=${s} keys=${props.keys} value=${r.to} onChange=${function(v) { set({to:v}); }}
+        label=${k === 'gap' ? _cc_t('check.to.gap','Stay clear of') : k === 'reach' ? _cc_t('check.to.reach','Must be near') : k === 'front' ? _cc_t('check.to.front','What must not stand in front') : k === 'inside' ? _cc_t('check.to.inside','Lie inside') : /^(escape|twoways)$/.test(k) ? _cc_t('check.to.escape','Exits: doors or rooms') : _cc_t('check.to.holds','Elements to count')} />`}
       ${/^(gap|reach|front|inside)$/.test(k) && html`<label style=${{display:'flex',gap:'var(--space-2)',fontSize:'var(--text-xs)',color:'var(--text-secondary)'}}><input type="checkbox" checked=${!!r.cross} onChange=${function(e) { set({cross:e.target.checked}); }} />${_cc_t('check.cross','Only between different models')}</label>`}
       ${k === 'gap' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.minDist','Smallest distance (mm)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkSelect} label=${_cc_t('check.direction','Direction')} value=${r.dir || 'any'} onChange=${function(v) { set({dir:v}); }} options=${dirs} /></div>`}
       ${k === 'reach' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.maxDist','Largest distance (mm), 0 = touch')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkSelect} label=${_cc_t('check.direction','Direction')} value=${r.dir || 'any'} onChange=${function(v) { set({dir:v}); }} options=${dirs} /></div>`}
@@ -35937,8 +35955,11 @@ function startApp() {
         <${CkSelect} label=${_cc_t('check.sides','Side')} value=${r.sides || 'both'} onChange=${function(v) { set({sides:v}); }} options=${[['both',_cc_t('check.sides.both','Both sides free')],['one',_cc_t('check.sides.one','One side free is enough')]]} /></div>`}
       ${k === 'inside' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.minShare','At least (% of the volume)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.maxShare','At most (% of the volume)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
       ${k === 'holds' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.atLeast','At least')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.atMost','At most')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
-      ${k === 'escape' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.maxWalk','Longest walk (m)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkMm} label=${_cc_t('check.minDoor','Narrowest door (mm)')} value=${r.width} onChange=${function(v) { set({width:v}); }} /></div>
-        <div style=${S_CK_HINT}>${_cc_t('check.escapeHint','Leave the exits empty for the doors to outside on ground level; after the check, look at them with the Exits button. The walk goes through the rooms, doors, openings and stairs in the model; furniture and the width of passages inside a room do not count.')}</div>`}
+      ${/^(escape|twoways)$/.test(k) && html`<div style=${ROW}><${CkNum} label=${k === 'twoways' ? _cc_t('check.maxAlone','Longest walk with one way (m)') : _cc_t('check.maxWalk','Longest walk (m)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkMm} label=${_cc_t('check.minDoor','Narrowest door (mm)')} value=${r.width} onChange=${function(v) { set({width:v}); }} /></div>
+        <div style=${S_CK_HINT}>${_cc_t('check.escapeHint','Leave the exits empty for the doors to outside on ground level; after the check, look at them with the Exits button. The walk goes through the rooms, doors, openings and stairs in the model; furniture and the width of passages inside a room do not count.')}${k === 'twoways' ? ' ' + _cc_t('check.twoHint','Two ways are separate when they use other doors, openings and stairs, end at other exits and stay 2 m apart inside a room.') : ''}</div>`}
+      ${k === 'compartments' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.maxZone','Largest floor area (m²)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkNum} label=${_cc_t('check.minFire','Fire rating around it (minutes)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /></div>
+        <div style=${ROW}>${key('key', _cc_t('check.zoneKey','The room says its compartment in'))}${key('key2', _cc_t('check.fireKey','The fire rating is in (empty = FireRating)'))}</div>
+        <div style=${S_CK_HINT}>${_cc_t('check.zoneHint','Without a property for the compartment, a compartment is what the walls, doors and floors with this rating enclose. The area is the sum of the rooms. Ducts and pipes through a wall are not looked at.')}</div>`}
       ${k === 'storey' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.storeyTol','Allowed below its storey (mm)')} value=${r.tol == null ? .5 : r.tol} onChange=${function(v) { set({tol:v}); }} /></div>`}
       ${k === 'program' && html`<label style=${S_CK_LABEL}><span>${_cc_t('check.program','Room list: copy three columns from Excel (room, number, area in m²)')}</span>
           <textarea data-cc-ck-program="1" rows="6" defaultValue=${(r.rows || []).map(function(x) { return [x.name, x.n, x.area].map(function(v) { return v == null ? '' : v; }).join('\t'); }).join('\n')} style=${Object.assign({}, S_CK_IN, {fontFamily:'var(--font-mono)',resize:'vertical'})}
@@ -35982,7 +36003,7 @@ function startApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the visible models come from s.models
     var types = useMemo(function() { var t = {}; _ccCkModels(s).forEach(function(m) { m.elements.forEach(function(e) { if (e.props && e.props.ifcType) t[e.props.ifcType] = 1; }); }); return Object.keys(t).sort(); }, [s.models]);
     if (!ready) return html`<div style=${Object.assign({padding:'var(--space-4)'}, S_CK_HINT)}>${_cc_t('common.loading','Loading…')}</div>`;
-    var SEGS = [['check',_cc_t('check.seg.check','Check')],['classes',_cc_t('check.seg.classes','Classes')],['takeoff',_cc_t('check.seg.takeoff','Takeoff')]];
+    var SEGS = [['check',_cc_t('check.seg.check','Check')],['classes',_cc_t('check.seg.classes','Classes')],['takeoff',_cc_t('check.seg.takeoff','Takeoff')],['slides',_cc_t('check.seg.slides','Slides')]];
     return html`<div data-cc-model-check="1" style=${{display:'flex',flexDirection:'column',minHeight:0,flex:1}}>
       <datalist id="cc-ck-keys">${keys.map(function(k) { return html`<option key=${k.key} value=${k.label}></option>`; })}</datalist>
       <datalist id="cc-ck-types">${types.map(function(t) { return html`<option key=${t} value=${t}></option>`; })}</datalist>
@@ -35990,7 +36011,7 @@ function startApp() {
         ${SEGS.map(function(x) { return html`<button key=${x[0]} role="tab" aria-selected=${seg === x[0] ? 'true' : 'false'} data-cc-ck-seg=${x[0]} onClick=${function() { d({t:A.CHECK_VIEW, v:{seg:x[0]}}); }}
           style=${Object.assign({}, S_BTN_SM, {flex:1,background:seg === x[0] ? 'var(--accent-bg-deep)' : 'none',color:seg === x[0] ? 'var(--text-primary)' : 'var(--text-secondary)',fontWeight:'var(--weight-semibold)'})}>${x[1]}</button>`; })}</div>
       ${!_ccCkModels(s).length ? html`<div style=${Object.assign({padding:'var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.noModel','Open an IFC model to check it, classify it or take off quantities.')}</div>`
-        : seg === 'classes' ? html`<${CkClasses} s=${s} d=${d} keys=${keys} />` : seg === 'takeoff' ? html`<${CkTakeoffs} s=${s} d=${d} keys=${keys} />` : html`<${CkChecks} s=${s} d=${d} keys=${keys} />`}
+        : seg === 'classes' ? html`<${CkClasses} s=${s} d=${d} keys=${keys} />` : seg === 'takeoff' ? html`<${CkTakeoffs} s=${s} d=${d} keys=${keys} />` : seg === 'slides' ? html`<${CkSlides} s=${s} d=${d} />` : html`<${CkChecks} s=${s} d=${d} keys=${keys} />`}
     </div>`;
   }
   // Pick one of the project's sets / classes / takeoffs, or add one.
@@ -36054,7 +36075,7 @@ function startApp() {
   function CkChecks(props) {
     var s = props.s, d = props.d, sets = _ccCkList(s, 'sets'), act = (s.checks && s.checks.active) || (sets[0] && sets[0].id), set = sets.find(function(x) { return x.id === act; }) || sets[0];
     var bs = useState(null), busy = bs[0], setBusy = bs[1], ed = useState(null), editing = ed[0], setEditing = ed[1], es = useState(false), editSet = es[0], setEditSet = es[1];
-    var os = useState({}), open = os[0], setOpen = os[1], fs = useState('open'), show = fs[0], setShow = fs[1], gs = useState('typeName'), group = gs[0], setGroup = gs[1], cs = useState(null), cur = cs[0], setCur = cs[1], ns = useState(null), noting = ns[0], setNoting = ns[1];
+    var os = useState({}), open = os[0], setOpen = os[1], fs = useState('open'), show = fs[0], setShow = fs[1], gs = useState('typeName'), group = gs[0], setGroup = gs[1], cs = useState(null), cur = cs[0], setCur = cs[1], zs = useState(null), zones = zs[0], setZones = zs[1], ns = useState(null), noting = ns[0], setNoting = ns[1];
     var stop = useRef(false);
     useEffect(function() { return function() { stop.current = true; }; }, []);
     var run = s.checkRun && set && s.checkRun.set === set.id ? s.checkRun : null, view = run ? _ccCkView(s) : null, dec = (s.checks || {}).decisions || {};
@@ -36077,7 +36098,7 @@ function startApp() {
       groups.forEach(function(x) { if (groups.length === 1 || open[x.id]) x.list.slice(0, 200).forEach(function(r) { order.push(r); }); });
       return {rule:rule, hits:hits, groups:groups};
     });
-    function pick(r) { setCur(r.k); setNoting(null); _ccCkShow(s, r.refs, {pt:r.pt, pair:!!r.other, path:r.path}); }
+    function pick(r) { setCur(r.k); setNoting(null); _ccCkShow(s, r.refs, {pt:r.pt, pair:!!r.other, path:r.path, path2:r.path2}); }
     function decide(list, what) { _ccCkDecide(s, list, what); if (list.length === 1 && cur === list[0].k && show !== 'all') { var i = order.indexOf(list[0]), n = order[i + 1] || order[i - 1]; if (n) pick(n); } }
     function onKey(e) {
       if (!view || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -36087,11 +36108,17 @@ function startApp() {
       else return;
       e.preventDefault(); e.stopPropagation();
     }
+    // compartments in their own colours; one = fly to it
+    function showZones(groups, one) {
+      var l = []; groups.forEach(function(g, i) { if (one == null || one === i) g.refs.forEach(function(x) { l.push(Object.assign({color:parseInt(_CC_PROP_PALETTE[i % _CC_PROP_PALETTE.length].slice(1), 16)}, x)); }); });
+      _ccCkShow(s, l, {pt:true, color:true});
+    }
     function toggle(id) { setOpen(function(p) { var n = Object.assign({}, p); n[id] = !n[id]; return n; }); }
     var actions = function(list, rule, title, one) {
       return html`<button type="button" data-cc-ck-ok="1" title=${_cc_t('check.acceptTip','This is fine (A)')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); decide(list, 'ok'); }}>${_cc_t('check.accept','Accept')}</button>
         <button type="button" data-cc-ck-fix="1" title=${_cc_t('check.fixTip','This must be solved (F)')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); decide(list, 'fix'); }}>${_cc_t('check.st.fix','To fix')}</button>
         <button type="button" data-cc-ck-issue="1" title=${_cc_t('check.issueTip','Mark as to fix and make an issue of it, for BCF and comments')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); _ccCkIssue(s, list, rule, title); decide(list, 'fix'); window._ccToast(_cc_t('check.issueMade','Added to Issues')); }}>${_cc_t('check.issue','Issue')}</button>
+        <button type="button" data-cc-ck-slide="1" title=${_cc_t('check.slideTip','Make a slide of it: view, picture and text')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); _ccCkToSlides(s, list, rule); }}>${_cc_t('check.slide','Slide')}</button>
         ${one && html`<button type="button" title=${_cc_t('check.noteTip','Write why')} style=${S_BTN_GHOST_SM} onClick=${function(e) { e.stopPropagation(); setNoting(list[0].k); }}>${_cc_t('check.note','Note')}</button>`}`;
     };
     var row = function(r, rule) {
@@ -36133,12 +36160,16 @@ function startApp() {
               ${editSet && html`<input type="checkbox" aria-label=${_cc_t('check.ruleOn','Rule is on')} checked=${!rule.off} onChange=${function(e) { var on = e.target.checked; saveSet({rules:set.rules.map(function(x) { return x.id === rule.id ? Object.assign({}, x, {off:!on}) : x; })}); }} />`}
               <button type="button" aria-expanded=${t && open[rule.id] ? 'true' : 'false'} onClick=${function() { if (editSet) setEditing(rule); else if (t && t.hits.length) toggle(rule.id); }} style=${Object.assign({}, S_BTN_SM, {flex:1,minWidth:0,textAlign:'left',background:'none',padding:'var(--space-1) 0',color:rule.off ? 'var(--text-muted)' : 'var(--text-primary)',cursor:editSet || (t && t.hits.length) ? 'pointer' : 'default'})}>
                 ${rule.name}${(bad || (rec && (rec.error || _ccCkRemark(rec, rule)))) && html`<span data-cc-ck-remark="1" style=${Object.assign({display:'block'}, S_CK_HINT)}>${rec && rec.error ? rec.error : bad ? _ccCkProblem(bad) : _ccCkRemark(rec, rule)}</span>`}</button>
-              ${!editSet && rule.kind === 'escape' && rec && !rec.error && rec.other > 0 && html`<button type="button" data-cc-ck-exits=${rec.other} title=${_cc_t('check.exitsHint','Show the exits that were used')} style=${S_BTN_GHOST_SM} onClick=${function() { _ccCkShow(s, rec.exits, {pt:true}); }}>${_cc_t('check.exits','Exits: {n}',{n:rec.other})}</button>`}
+              ${!editSet && /^(escape|twoways)$/.test(rule.kind) && rec && !rec.error && rec.other > 0 && html`<button type="button" data-cc-ck-exits=${rec.other} title=${_cc_t('check.exitsHint','Show the exits that were used')} style=${S_BTN_GHOST_SM} onClick=${function() { _ccCkShow(s, rec.exits, {pt:true}); }}>${_cc_t('check.exits','Exits: {n}',{n:rec.other})}</button>`}
+              ${!editSet && rec && rec.groups && rec.groups.length > 0 && html`<button type="button" data-cc-ck-zones=${rec.other} aria-expanded=${zones === rule.id ? 'true' : 'false'} title=${_cc_t('check.zonesHint','Show the compartments, each in its own colour')} style=${S_BTN_GHOST_SM} onClick=${function() { setZones(zones === rule.id ? null : rule.id); if (zones !== rule.id) showZones(rec.groups); }}>${_cc_t('check.zones','Compartments: {n}',{n:rec.other})}</button>`}
               ${editSet ? html`<button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { setEditing(rule); }}>${_cc_t('common.edit','Edit')}</button>`
                 : rule.off ? html`<span style=${S_CK_HINT}>${_cc_t('check.off','Off')}</span>`
                 : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || (rec.error || rec.skipped || rec.unsure || rec.other === 0 ? '–' : '✓')}</span>`}
               ${!editSet && t && t.hits.length > 0 && html`<span aria-hidden="true" style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)'}}>${open[rule.id] ? '▲' : '▼'}</span>`}
             </div>
+            ${!editSet && zones === rule.id && rec && rec.groups && html`<div style=${{padding:'0 var(--space-3) var(--space-2)'}}>${rec.groups.slice(0, 200).map(function(g, i) { return html`<button key=${i} type="button" data-cc-ck-zone=${g.name} onClick=${function() { showZones(rec.groups, i); }} style=${Object.assign({}, S_BTN_SM, {display:'flex',alignItems:'center',gap:'var(--space-2)',width:'100%',textAlign:'left',background:'none',color:'var(--text-secondary)'})}>
+              <span aria-hidden="true" style=${{width:10,height:10,flexShrink:0,borderRadius:'var(--radius-xs)',background:_CC_PROP_PALETTE[i % _CC_PROP_PALETTE.length]}}></span><span data-cc-data="1" style=${{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${rule.key ? g.name : _cc_t('check.zoneN','Compartment {n}',{n:g.name})}</span>
+              <span style=${{fontFamily:'var(--font-mono)'}}>${_ccFmtArea(g.area, s)}</span><span style=${S_CK_HINT}>${_cc_t('check.zoneRooms','Rooms: {n}',{n:g.refs.length})}</span></button>`; })}</div>`}
             ${!editSet && t && open[rule.id] && html`<div>${t.groups.map(function(g) {
               var single = t.groups.length === 1, isOpen = single || open[g.id];
               return html`<div key=${g.id}><div style=${{display:'flex',alignItems:'center',background:'var(--bg-tertiary)',padding:'0 var(--space-2) 0 var(--space-4)',flexWrap:'wrap'}}>
@@ -36156,6 +36187,109 @@ function startApp() {
         <label style=${{display:'flex',alignItems:'center',gap:'var(--space-1)',fontSize:'var(--text-xs)',color:'var(--text-muted)',flex:1,minWidth:0}}>${_cc_t('check.groupBy','Group by')}<select value=${group} onChange=${function(e) { setGroup(e.target.value); }} style=${Object.assign({}, S_CK_IN, {width:'auto'})}>
           ${[['typeName',_cc_t('check.key.typeName','Type')],['type',_cc_t('check.key.type','IFC type')],['storey',_cc_t('check.key.storey','Storey')],['model',_cc_t('check.key.model','Model')],['sev',_cc_t('check.severity','Severity')]].map(function(o) { return html`<option key=${o[0]} value=${o[0]}>${o[1]}</option>`; })}</select></label>
         <button type="button" data-cc-ck-report="1" style=${S_BTN_SECONDARY_SM} onClick=${function() { _ccCkReport(s); }}>${_cc_t('check.report','Excel report')}</button></div>`}
+    </div>`;
+  }
+
+  // Slides: the saved views, in order, with a text. One made here also brings
+  // back the elements and routes it shows, by GlobalId, so on a newer export too.
+  function _ccSlides(s) {
+    var at = function(v) { return v.order != null ? v.order : Date.parse(v.createdAt) || 0; };
+    return (s.viewpoints || []).slice().sort(function(a, b) { return at(a) - at(b); });
+  }
+  function _ccSlideShow(v) {
+    var s = window._ccLatestState || {}, want = new Map(), refs = [];
+    if (_restoreViewpoint) _restoreViewpoint(v);
+    if (v.show) v.show.gids.forEach(function(g, i) { want.set(g, i); });
+    if (want.size) (s.models || []).forEach(function(m) { if (m.visible !== false) (m.elements || []).forEach(function(e) { var i = want.get((e.props || {}).globalId || m.name + '#' + e.expressId); if (i == null) return; refs.push({modelId:m.id, expressId:e.expressId, role:v.show.pair ? 'AB'.charAt(i) : undefined, color:v.show.colors ? v.show.colors[i] : undefined}); want.delete((e.props || {}).globalId); }); });
+    if (refs.length && _highlightRefs) _highlightRefs(refs, true, v.show.path, v.show.path2);
+    else if (_unghostAll) { if (window._ccState3d && window._ccState3d._clearHighlightGroups) window._ccState3d._clearHighlightGroups(); _unghostAll(); }
+    invalidate(3);
+  }
+  // the view as it is now
+  function _ccSlideOfView(name, note, linkedId) {
+    var vp = _captureViewpoint && _captureViewpoint(name, linkedId), s = window._ccLatestState || {}, now = _ccShown, gid = new Map();
+    if (!vp) return null;
+    if (note) vp.note = note;
+    vp.order = _ccSlides(s).reduce(function(n, v) { return Math.max(n, (v.order != null ? v.order : Date.parse(v.createdAt) || 0) + 1); }, Date.now());
+    if (now && now.refs.length <= 2000) {
+      (s.models || []).forEach(function(m) { var ids = new Map(); now.refs.forEach(function(r) { if (!r.modelId || r.modelId === m.id) ids.set(r.expressId, r); }); (m.elements || []).forEach(function(e) { var r = ids.get(e.expressId); if (r) gid.set(r, (e.props || {}).globalId || m.name + '#' + e.expressId); }); });
+      var l = now.refs.filter(function(r) { return gid.has(r); });
+      vp.show = {gids:l.map(function(r) { return gid.get(r); }), pair:l.length === 2 && !!l[0].role, colors:l.some(function(r) { return r.color != null; }) ? l.map(function(r) { return r.color; }) : undefined, path:now.path || undefined, path2:now.path2 || undefined};
+    }
+    return vp;
+  }
+  // until the camera stands still
+  function _ccViewStill() {
+    return new Promise(function(done) {
+      var S = window._ccState3d, was = '', same = 0, t0 = Date.now();
+      (function look() { var p = S && S.camera ? S.camera.position.toArray().map(function(v) { return v.toFixed(3); }).join() : ''; same = p === was ? same + 1 : 0; was = p; if ((same > 2 && Date.now() - t0 > 250) || Date.now() - t0 > 4000) done(); else setTimeout(look, 60); })();
+    });
+  }
+  var _ccSlidesBusy = false;
+  async function _ccCkToSlides(s, results, rule) {
+    if (_ccSlidesBusy) return 0;
+    var list = results.slice(0, 40), dec = (s.checks || {}).decisions || {}, n = 0;
+    _ccSlidesBusy = true;
+    try {
+      for (var i = 0; i < list.length; i++) {
+        var r = list[i], why = (dec[r.k] || {}).note;
+        _ccCkShow(s, r.refs, {pt:r.pt, pair:!!r.other, path:r.path, path2:r.path2});
+        await _ccViewStill();
+        var vp = _ccSlideOfView(r.name || rule.name, rule.name + (r.storey ? ' · ' + r.storey : '') + '\n' + _ccCkText(s, r, rule) + (why ? '\n' + why : ''));
+        if (vp) { window._ccDispatch({t:A.ADD_VIEWPOINT, v:vp}); n++; }
+      }
+    } finally { _ccSlidesBusy = false; }
+    if (window._ccToast) window._ccToast(results.length > n ? _cc_t('check.slidesSome','{n} of {m} added to Slides: 40 at a time',{n:n, m:results.length}) : _cc_t('check.slidesMade','{n} added to Slides',{n:n}));
+    return n;
+  }
+  // One landscape page per slide; the browser saves it as a PDF.
+  async function _ccSlidesPdf(s) {
+    var list = _ccSlides(s), miss = list.filter(function(v) { return !v.snapshot; }), pics = {}, back = miss.length && _captureViewpoint(''), v, i;
+    if (!list.length) return;
+    // Pictures are not saved with the project: take the missing ones again.
+    // Before the new page opens, as a tab in the background draws nothing.
+    if (miss.length) window._ccToast(_cc_t('check.slidesWait','Making the pictures…'));
+    for (i = 0; i < miss.length; i++) { v = miss[i]; _ccSlideShow(v); await _ccViewStill(); if (document.hidden) { i--; await new Promise(function(go) { document.addEventListener('visibilitychange', go, {once:true}); }); continue; } pics[v.id] = _captureViewpoint(v.name).snapshot; window._ccDispatch({t:A.UPD_VIEWPOINT, id:v.id, u:{snapshot:pics[v.id]}, _fromSync:true}); }
+    if (back) { if (window._ccState3d && window._ccState3d._clearHighlightGroups) window._ccState3d._clearHighlightGroups(); if (_unghostAll) _unghostAll(); _restoreViewpoint(back); }
+    var w = window.open('', '_blank');
+    if (!w) { window._ccToast(_cc_t('check.slidesAgain','The pictures are ready. Choose Save as PDF again.')); return; }
+    var esc = function(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+    var logo = ''; try { logo = localStorage.getItem('cc_brand_logo') || ''; } catch (e) {}
+    var name = (s.models || []).filter(function(m) { return m.visible !== false; }).map(function(m) { return m.name; }).join(', '), day = new Date().toLocaleDateString();
+    w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(_cc_t('check.seg.slides','Slides')) + ' ' + new Date().toISOString().slice(0, 10) + '</title><style>@page{size:A4 landscape;margin:0}*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a;background:#e2e8f0}'
+      + 'section{width:297mm;height:209mm;margin:8mm auto;padding:10mm 12mm;background:#fff;display:flex;flex-direction:column;gap:4mm;page-break-after:always;break-after:page}h1{font-size:20pt;margin:0}p{margin:0;font-size:12pt;line-height:1.4;white-space:pre-line}'
+      + '.pic{flex:1;min-height:0;display:flex}.pic img{width:100%;height:100%;object-fit:contain;background:#f1f5f9}footer{display:flex;justify-content:space-between;align-items:center;gap:6mm;font-size:8pt;color:#475569}footer img{max-height:9mm;max-width:40mm}'
+      + '.bar{position:sticky;top:0;background:#fff;padding:8px 16px;border-bottom:1px solid #cbd5e1}.bar button{font:inherit;font-size:14px;padding:8px 16px;cursor:pointer}@media print{.bar{display:none}body{background:#fff}section{margin:0}}</style></head><body><div class="bar"><button onclick="window.print()">' + esc(_cc_t('diff.print','Print / Save as PDF')) + '</button></div>'
+      + list.map(function(v, i) { var pic = v.snapshot || pics[v.id]; return '<section><h1>' + esc(v.name) + '</h1><div class="pic">' + (pic ? '<im' + 'g alt="" src="' + esc(pic) + '">' : '') + '</div>' + (v.note ? '<p>' + esc(v.note) + '</p>' : '') + '<footer><span>' + esc(name) + ' · ' + esc(day) + '</span>' + (logo ? '<im' + 'g alt="" src="' + esc(logo) + '">' : '') + '<span>' + (i + 1) + ' / ' + list.length + '</span></footer></section>'; }).join('') + '</body></html>');
+    w.document.close();
+  }
+  window._ccSlidesPdf = _ccSlidesPdf;
+  function CkSlides(props) {
+    var s = props.s, d = props.d, list = _ccSlides(s), cs = useState(null), cur = cs[0], setCur = cs[1], hs = useState(false), busy = hs[0], setBusy = hs[1];
+    function upd(v, u) { d({t:A.UPD_VIEWPOINT, id:v.id, u:u}); }
+    function move(i, by) { var a = list[i], b = list[i + by], at = function(v) { return v.order != null ? v.order : Date.parse(v.createdAt) || 0; }; if (!b) return; var x = at(a), y = at(b); if (x === y) y += by; upd(a, {order:y}); upd(b, {order:x}); }
+    return html`<div style=${{display:'flex',flexDirection:'column',minHeight:0,flex:1}}>
+      <div style=${{display:'flex',gap:'var(--space-2)',padding:'var(--space-2) var(--space-3)',flexWrap:'wrap'}}>
+        <button type="button" data-cc-slide-add="1" style=${S_BTN_SECONDARY_SM} onClick=${function() { var v = _ccSlideOfView(_cc_t('check.slideN','Slide {n}',{n:list.length + 1}), ''); if (v) { d({t:A.ADD_VIEWPOINT, v:v}); setCur(v.id); } }}>+ ${_cc_t('check.slideAdd','Add this view')}</button>
+        ${list.length > 0 && html`<button type="button" data-cc-slide-present="1" style=${S_BTN_PRIMARY_SM} onClick=${function() { d({t:A.PRESENT, v:true}); }}>${_cc_t('toolbar.present','Present')}</button>
+          <button type="button" data-cc-slide-pdf="1" disabled=${busy} style=${S_BTN_SECONDARY_SM} onClick=${function() { setBusy(true); _ccSlidesPdf(s).catch(function(e) { console.error('[Slides]', e); window._ccToast(String(e.message || e)); }).then(function() { setBusy(false); }); }}>${_cc_t('check.slidesPdf','Save as PDF')}</button>`}</div>
+      ${!list.length && html`<div style=${Object.assign({padding:'var(--space-2) var(--space-4)'}, S_CK_HINT)}>${_cc_t('check.slidesIntro','Choose Slide at a result, or add the view you see now. Then present the slides here or save them as a PDF.')}</div>`}
+      <div class="cc-side-scroll" style=${{flex:1,minHeight:0,overflowY:'auto'}}>${list.map(function(v, i) {
+        var on = cur === v.id;
+        return html`<div key=${v.id} data-cc-slide=${v.id} style=${{padding:'var(--space-2) var(--space-3)',borderBottom:'1px solid var(--border-subtle)',borderLeft:'2px solid ' + (on ? 'var(--accent)' : 'transparent'),background:on ? 'var(--bg-secondary)' : 'none'}}>
+          <div style=${{display:'flex',gap:'var(--space-2)',alignItems:'center'}}>
+            <button type="button" aria-expanded=${on ? 'true' : 'false'} onClick=${function() { setCur(v.id); _ccSlideShow(v); }} style=${Object.assign({}, S_BTN_SM, {flex:1,minWidth:0,display:'flex',alignItems:'center',gap:'var(--space-2)',textAlign:'left',background:'none',padding:0,color:'var(--text-primary)'})}>
+              <span style=${{fontFamily:'var(--font-mono)',color:'var(--text-muted)'}}>${i + 1}</span>${v.snapshot && html`\x3Cimg src=${v.snapshot} alt="" style=${{width:48,height:30,flexShrink:0,borderRadius:'var(--radius-xs)',objectFit:'cover',border:'1px solid var(--border)'}} />`}
+              <span data-cc-data="1" style=${{minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>${v.name}</span></button>
+            <button type="button" aria-label=${_cc_t('check.slideUp','Move up')} disabled=${!i} style=${S_BTN_GHOST_SM} onClick=${function() { move(i, -1); }}>↑</button>
+            <button type="button" aria-label=${_cc_t('check.slideDown','Move down')} disabled=${i === list.length - 1} style=${S_BTN_GHOST_SM} onClick=${function() { move(i, 1); }}>↓</button></div>
+          ${on && html`<div style=${{display:'flex',flexDirection:'column',gap:'var(--space-2)',marginTop:'var(--space-2)'}}>
+            <label style=${S_CK_LABEL}><span>${_cc_t('check.slideTitle','Title')}</span><input data-cc-slide-name="1" defaultValue=${v.name} onBlur=${function(e) { var t = e.target.value.trim(); if (t && t !== v.name) upd(v, {name:t}); }} style=${S_CK_IN} /></label>
+            <label style=${S_CK_LABEL}><span>${_cc_t('check.slideText','Text')}</span><textarea data-cc-slide-note="1" rows="4" defaultValue=${v.note || ''} onBlur=${function(e) { if (e.target.value !== (v.note || '')) upd(v, {note:e.target.value}); }} style=${Object.assign({}, S_CK_IN, {resize:'vertical',fontFamily:'inherit'})}></textarea></label>
+            <div><button type="button" style=${S_BTN_DANGER_GHOST_SM} onClick=${function() { d({t:A.DEL_VIEWPOINT, id:v.id}); }}>${_cc_t('common.delete','Delete')}</button></div>
+            ${v._sharedConflict && html`<${SharedConflictResolver} item=${v} />`}</div>`}
+        </div>`;
+      })}</div>
     </div>`;
   }
 
@@ -41598,7 +41732,7 @@ function startApp() {
     var brandSt = useState(function(){ try { return localStorage.getItem('cc_brand_logo')||''; } catch(e){ return ''; } }),
         brand=brandSt[0], setBrand=brandSt[1];
     var rotatingRef = useRef(false);
-    var rotRafRef = useRef(null);
+    var rotRafRef = useRef(null), slideRef = useRef(false); // a slide with a text stands still
     var lastActRef = useRef(Date.now());
     var autoplayTimerRef = useRef(null);
 
@@ -41646,7 +41780,7 @@ function startApp() {
       window.addEventListener('touchstart', onAct);
       var poll = setInterval(function(){
         var idleMs = Date.now() - lastActRef.current;
-        if (idleMs > 30000 && !rotatingRef.current) {
+        if (idleMs > 30000 && !rotatingRef.current && !slideRef.current) {
           rotatingRef.current = true;
           var S = window._ccState3d;
           if (!S || !S.orbit) return;
@@ -41674,14 +41808,11 @@ function startApp() {
       };
     }, []);
 
-    var viewpoints = s.viewpoints || [];
-    function jumpVp(vp){
-      if (!vp) return;
-      try {
-        if (window._ccApplyViewpoint) { window._ccApplyViewpoint(vp); return; }
-        if (vp.cameraPos && window._ccFlyToPoint) window._ccFlyToPoint(vp.target||vp.cameraPos);
-      } catch(e){}
-    }
+    var viewpoints = _ccSlides(s), slide = viewpoints[vpIdx];
+    slideRef.current = !!(slide && slide.note);
+    function jumpVp(vp){ if (vp) { try { _ccSlideShow(vp); } catch(e){ console.warn('[Slides]', e); } } }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the first slide, once
+    useEffect(function() { if (slideRef.current) jumpVp(slide); }, []);
     function step(delta){
       if (!viewpoints.length) return;
       var next = ((vpIdx + delta) % viewpoints.length + viewpoints.length) % viewpoints.length;
@@ -41730,6 +41861,8 @@ function startApp() {
     var fileRef = useRef(null);
 
     return html`<div class="cc-present-overlay"></div>
+      ${slide && slide.note && html`<div data-cc-slide-caption="1" style=${{position:'fixed',left:'1.4rem',top:'1.4rem',maxWidth:'min(28rem, 40vw)',padding:'var(--space-4)',background:'var(--bg-secondary)',color:'var(--text-primary)',border:'1px solid var(--border)',borderRadius:'var(--radius-md)',zIndex:'calc(var(--z-overlay) + 1)'}}>
+        <div style=${{fontSize:'var(--text-lg)',fontWeight:'var(--weight-semibold)',marginBottom:'var(--space-2)'}}>${slide.name}</div><div style=${{fontSize:'var(--text-base)',color:'var(--text-secondary)',whiteSpace:'pre-line',lineHeight:'var(--leading-base)'}}>${slide.note}</div></div>`}
       ${brand && html`\x3Cimg src=${brand} alt=${_cc_t('present.brandAlt','Brand')} style=${{position:'fixed',right:'1.1rem',bottom:'1.1rem',maxWidth:'160px',maxHeight:'80px',opacity:.65,zIndex:'calc(var(--z-overlay) + 1)',pointerEvents:'none',filter:'drop-shadow(0 2px 6px rgba(0,0,0,.5))'}} />`}
       <div class="cc-present-controls cc-present-show">
         <span style=${{fontSize:'var(--text-xs)',opacity:.7,letterSpacing:'.08em',textTransform:'uppercase',marginRight:'var(--space-2)',fontWeight:'var(--weight-bold)'}}>${_cc_t('present.presenting','Presenting')}</span>
@@ -54002,7 +54135,7 @@ function startApp() {
         // chord system below would otherwise see a held 'w' as the single-key
         // walk-toggle and exit walk mode mid-stride. Esc was already handled
         // above; everything else should fall through to walk-mode listeners.
-        if (s.walkMode || s.walkPlacing) return;
+        if (_walkActive || s.walkMode || s.walkPlacing) return; // _walkActive: also before this listener has the new state
 
         // ── Two-key chord system (Revit-style) ──
         var ch = _chordRef.current;
@@ -54093,6 +54226,7 @@ function startApp() {
           ch.key=k;
           ch.timer=setTimeout(function(){
             var sk=ch.key; ch.key=null; ch.timer=null;
+            if(_walkActive) return;
             if(sk==='v'){ if(_captureViewpoint){var vp2=_captureViewpoint('Viewpoint '+(s.viewpoints.length+1));d({t:A.ADD_VIEWPOINT,v:vp2});} }
             if(sk==='b'){
               if(window._ccActivateSectionBox) window._ccActivateSectionBox();

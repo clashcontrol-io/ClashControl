@@ -1363,6 +1363,14 @@
     window._ccModelCheck.decide(st, l, { accept: 'ok', fix: 'fix', open: null }[p.decision], p.note);
     return l.length + ' result(s) set to ' + p.decision + '.';
   };
+  handlers.add_slides = function(p) {
+    var st = _getState(), M = window._ccModelCheck, run = st.checkRun || {}, keys = new Set(p.keys || []), l = (run.results || []).filter(function(r) { return keys.has(r.k); });
+    if (document.hidden) return 'The ClashControl tab is in the background, where nothing is drawn. Ask the user to bring it to the front.';
+    if (!keys.size) { var v = M.slideOfView(p.title || 'Slide ' + (M.slides(st).length + 1), p.text || ''); if (!v) return 'No model on screen.'; _dispatch({ t: 'ADD_VIEWPOINT', v: v }); return 'Slide added: the view as it is now.'; }
+    if (!l.length) return 'None of these keys is in the last run. Call run_model_check first.';
+    var set = _byName(_checks('sets'), run.set), n = 0;
+    return set.rules.reduce(function(wait, r) { var of = l.filter(function(x) { return x.r === r.id; }); return of.length ? wait.then(function() { return M.toSlides(st, of, r); }).then(function(k) { n += k; }) : wait; }, Promise.resolve()).then(function() { return n + ' slide(s) added.'; });
+  };
   handlers.takeoff = function(p) {
     var M = window._ccModelCheck, st = _getState(), def = p.name && _byName(_checks('takeoffs').concat(M.starters().takeoffs), p.name);
     if (!def && !p.filter) return 'Provide an IFC type (filter) or the name of a takeoff.';
@@ -2155,12 +2163,14 @@
     { name:'measure',             description:"Activates measurement: 'length', 'angle', 'area', 'element' (read Qto_*), 'clearance' (min distance between two elements), 'stop', or 'clear'.",
       params:{ mode:{type:'string',enum:['length','angle','area','element','clearance','point','edge','stop','clear']} } },
     { name:'get_model_checks',    description:'Rule sets, class tables and takeoffs of this project, plus the ready-made ones. Read this before writing your own: it shows the format of rules, filters and keys.' },
-    { name:'save_model_check',    description:"Adds or replaces (same id) a rule set, class table or takeoff. item = the id of a ready-made one, or the object itself. Filter = lines {mode:add|and|not, type:'IfcWall;IfcDoor', key, op, val} read top to bottom. Keys: @type @typeName @name @longName @storey @room @material @code @system @model @discipline @class:<id>, #area #volume #length #width #height, or a property name / Pset.Property. ops: is isnt has set unset gte lte (* and ? wildcards, ; = one of). Lengths in metres. Rule {name, kind, on:filter, ...}: value{key,op,val} agree{key,op,key2} alike{by,key} unique{key} gap{to,min,dir} reach{to,max,dir} front{to,depth} inside{to,min%,max%} holds{to,min,max} (rooms) program{rows:[{name,n,area}]} storey{tol}; optional sev, cross (only between models), after:{rule,which:ok|bad}.",
+    { name:'save_model_check',    description:"Adds or replaces (same id) a rule set, class table or takeoff. item = the id of a ready-made one, or the object itself. Filter = lines {mode:add|and|not, type:'IfcWall;IfcDoor', key, op, val} read top to bottom. Keys: @type @typeName @name @longName @storey @room @material @code @system @model @discipline @class:<id>, #area #volume #length #width #height, or a property name / Pset.Property. ops: is isnt has set unset gte lte (* and ? wildcards, ; = one of). Lengths in metres. Rule {name, kind, on:filter, ...}: value{key,op,val} agree{key,op,key2} alike{by,key} unique{key} gap{to,min,dir} reach{to,max,dir} front{to,depth} inside{to,min%,max%} holds{to,min,max} (rooms) program{rows:[{name,n,area}]} storey{tol} escape{max,to,width} (rooms: longest walk to an exit; to = exits, empty = doors outside) twoways{max,to,width} (rooms: walk before there are two separate ways out) compartments{key,key2,max,min} (rooms: fire compartments; key = property with the compartment or empty, key2 = fire rating property, max m², min minutes); optional sev, cross (only between models), after:{rule,which:ok|bad}.",
       params:{ kind:{type:'string',enum:['sets','classes','takeoffs']}, item:{type:'object'} } },
     { name:'run_model_check',     description:'Runs a rule set (id or name; ready-made ones too) on the visible models and returns counts per rule and the results: what is wrong, on which element, its GlobalId and a key for decide_model_check. Earlier decisions stay; status new = not there in the run before.',
       params:{ set:{type:'string',opt:1}, status:{type:'string',enum:['open','new','fix','accepted','all'],opt:1}, rule:{type:'string',opt:1}, rerun:{type:'boolean',opt:1}, limit:{type:'number',opt:1}, offset:{type:'number',opt:1} } },
     { name:'decide_model_check',  description:'Accepts results of the last model check, marks them to fix, or opens them again. The note says why; it stays with the result in later versions of the model.',
       params:{ keys:{type:'array',items:{type:'string'}}, decision:{type:'string',enum:['accept','fix','open']}, note:{type:'string',opt:1} } },
+    { name:'add_slides',          description:'Makes presentation slides: one per result of the last model check (keys), with its view, highlighted elements and text; without keys one slide of the view as it is now, with your title and text. The user presents them or saves them as a PDF.',
+      params:{ keys:{type:'array',items:{type:'string'},opt:1}, title:{type:'string',opt:1}, text:{type:'string',opt:1} } },
     { name:'takeoff',             description:'Quantities in m, m² and m³, per type, storey, room, class or any property: the name of a takeoff, or an IFC type (filter) with columns such as ["@storey","@typeName","#count","#area","#volume"]. Uses the quantities in the file, else measures the shape and says how many it measured.',
       params:{ filter:{type:'string',opt:1}, name:{type:'string',opt:1}, columns:{type:'array',items:{type:'string'},opt:1}, limit:{type:'number',opt:1} } },
     { name:'set_measure_units',   description:"Changes measurement display units. 'auto' detects from IFC; 'metric' uses mm/m; 'imperial-decimal' uses ft.dec; 'imperial-fractional' uses ft' in\".",

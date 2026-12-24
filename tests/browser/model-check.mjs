@@ -125,6 +125,41 @@ await run();
 const esc = await page.evaluate(() => { const r = window._ccLatestState.checkRun, l = r.results.filter((x) => x.path), x = l[0], len = x && x.path.reduce((s, p, i) => i ? s + Math.hypot(...p.map((v, k) => v - x.path[i - 1][k])) : 0, 0); return { rules: r.rules, n: l.length, val: x && x.val, len }; });
 check(esc.n > 0 && Math.abs(esc.len - esc.val) < .5 && await page.locator('[data-cc-ck-exits]').count() === 1, 'escape routes: rooms have a route as long as the distance shown', esc);
 
+// two ways out and compartments
+await page.click('[data-cc-ck-add=sets]'); await page.click('[data-cc-ck-starter=fire]');
+await page.evaluate(() => { const c = window._ccLatestState.checks, set = c.sets.find((x) => x.id === c.active); window._ccDispatch({ t: 'SET_CHECKS', v: { sets: c.sets.map((x) => x === set ? { ...set, rules: [{ ...set.rules[0], max: .1, to: [{ mode: 'add', type: 'IfcDoor' }] }, { ...set.rules[1], key: '@name', max: 1, min: 30 }] } : x) } }); });
+await run();
+const fire = await page.evaluate(() => { const r = window._ccLatestState.checkRun; return { rules: r.rules, two: r.results.filter((x) => x.path2).length, cats: [...new Set(r.results.map((x) => x.c))] }; });
+check(fire.rules.two.checked > 0 && !fire.rules.two.error && !fire.rules.parts.error && fire.rules.parts.groups.length > 0 && fire.cats.includes('toobig'), 'two ways out and compartments run on a real file', fire);
+await page.click('[data-cc-ck-zones]');
+check(await page.locator('[data-cc-ck-zone]').count() === fire.rules.parts.groups.length, 'every compartment is listed with its area');
+if (process.env.CC_SHOT) { await page.waitForTimeout(1500); await page.screenshot({ path: process.env.CC_SHOT + '-zones.png' }); }
+
+// slides
+const parts = page.locator('[data-cc-ck-rule=parts]'), head = parts.locator('button[aria-expanded]').first();
+if (await head.getAttribute('aria-expanded') === 'false') await head.click();
+if (!await parts.locator('[data-cc-ck-result]').count()) await parts.locator('button[aria-expanded=false]').last().click();
+await parts.locator('[data-cc-ck-result]').first().click();
+await page.locator('[data-cc-ck-result] [data-cc-ck-slide]').first().click();
+await page.waitForFunction(() => window._ccLatestState.viewpoints.some((v) => v.note));
+await page.click('[data-cc-ck-seg=slides]'); await page.click('[data-cc-slide-add]'); await page.fill('[data-cc-slide-name]', 'Entrance <b>'); await page.fill('[data-cc-slide-note]', 'Look here'); await page.locator('[data-cc-slide-note]').blur();
+const order = () => page.evaluate(() => window._ccModelCheck.slides(window._ccLatestState).map((v) => [v.name, (v.note || '').split('\n').length, v.show ? v.show.gids.length : 0, !!v.snapshot]));
+const was = await order(); await page.locator('[data-cc-slide] button[aria-label]').nth(was.length * 2 - 2).click(); await page.waitForTimeout(150); const now = await order();
+check(was[was.length - 1][0] === 'Entrance <b>' && was[was.length - 2][1] === 2 && was[was.length - 2][2] === 1 && now[now.length - 2][0] === 'Entrance <b>', 'a result becomes a slide with its text and element; slides can be edited and moved', [was, now]);
+if (process.env.CC_SHOT) await page.screenshot({ path: process.env.CC_SHOT + '-slides.png' });
+// after a reload the pictures are gone: the PDF page takes them again
+await page.evaluate(() => window._ccLatestState.viewpoints.forEach((v) => window._ccDispatch({ t: 'UPD_VIEWPOINT', id: v.id, u: { snapshot: undefined } })));
+const [pdf] = await Promise.all([page.waitForEvent('popup'), page.click('[data-cc-slide-pdf]')]);
+await pdf.waitForSelector('section', { timeout: 30000 });
+const pages = await pdf.evaluate(() => ({ n: document.querySelectorAll('section').length, img: document.querySelectorAll('.pic img').length, h: [...document.querySelectorAll('h1')].map((x) => x.textContent) }));
+check(pages.n === now.length && pages.img === pages.n && pages.h.includes('Entrance <b>'), 'the slides print one per page, each with a picture', pages);
+if (process.env.CC_SHOT) { await pdf.waitForTimeout(500); await pdf.screenshot({ path: process.env.CC_SHOT + '-pdf.png', fullPage: true }); }
+await pdf.close(); await page.click('[data-cc-slide-present]'); await page.waitForSelector('[data-cc-slide-caption]');
+const cap = await page.textContent('[data-cc-slide-caption]'); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300);
+check(cap !== await page.textContent('[data-cc-slide-caption]'), 'presenting shows the text of each slide');
+if (process.env.CC_SHOT) await page.screenshot({ path: process.env.CC_SHOT + '-present.png' });
+await page.keyboard.press('Escape'); await page.waitForSelector('[data-cc-slide-caption]', { state: 'detached' });
+
 // project file
 const back = await page.evaluate(() => {
   const s = window._ccLatestState, data = JSON.parse(JSON.stringify(window._ccProjectCodec.serializeProject(s, 'x', 'now'))), got = [];

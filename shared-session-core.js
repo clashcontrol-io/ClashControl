@@ -37,7 +37,7 @@
   // record itself (author, ts), so two people denying is never a conflict;
   // two different reasons are.
   var CLASH_EXTRA_FIELDS = ['deniedReason'];
-  var VIEWPOINT_FIELDS = ['name'];
+  var VIEWPOINT_FIELDS = ['name', 'note', 'order'];
   var CHECK_LISTS = ['sets', 'classes', 'takeoffs'];
   var hasOwn = function(o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   /** @param {any} v */

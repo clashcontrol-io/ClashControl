@@ -527,3 +527,67 @@ test('escape: a cellar and levels from sea level: the street door, and a remark 
   assert.equal(r.rules.r.other, 1); assert.equal(r.rules.r.unsure, true); walkIs(r, 'Upstairs', 14.1, .2);
   assert.equal(walk(r, 'Cellar').c, 'noexit');
 });
+
+test('two ways out: how far one walks before there is a choice', async () => {
+  // a corridor 30 x 2 with a room halfway; exits at the ends
+  const wall = (...b) => b.map((x) => W(x)), end0 = D([-.1, 0, .5, 0, 2.1, 1.5]), end1 = D([30, 0, .5, 30.1, 2.1, 1.5]);
+  const room = [R('Room', [13, 0, 2.1, 17, 2.6, 8]), D([14.5, 0, 2, 15.5, 2.1, 2.1]), ...wall([0, 0, 2, 14.5, 2.6, 2.1], [15.5, 0, 2, 30, 2.6, 2.1])], hall = R('Hall', [0, 0, 0, 30, 2.6, 2]);
+  const two = (l, rule) => run(l, { kind: 'twoways', max: .01, ...rule });
+  let r = await two([hall, ...room, end0, end1]);
+  // to the door 5.9 deep and 1.5..2 aside, and a metre into the corridor
+  let x = walk(r, 'Room'); assert.equal(x.c, 'alone'); assert.ok(x.val > 7 && x.val < 9, String(x.val));
+  assert.ok(x.path.length && x.path2.length); assert.ok(Math.abs(x.path[x.path.length - 1][0] - x.path2[x.path2.length - 1][0]) > 25, 'to the two ends');
+  assert.equal((await two([hall, ...room, end0, end1], { max: 10 })).results.length, 0);
+  // one exit: no second way at all
+  r = await two([hall, ...room, end0]); assert.equal(walk(r, 'Room').c, 'oneway'); assert.equal(walk(r, 'Hall').c, 'oneway');
+  // two doors side by side are one way
+  x = walk(await two([hall, ...room, D([-.1, 0, .1, 0, 2.1, .95]), D([-.1, 0, 1.05, 0, 2.1, 1.9])]), 'Room'); assert.ok(x.val > 20, JSON.stringify(x.val));
+  // both exits at one end: the dead end counts up to where the ways part
+  x = walk(await two([hall, ...room, end0, D([2, 0, -.1, 3, 2.1, 0])]), 'Room'); assert.ok(x.val > 15, JSON.stringify(x.val));
+  // a second door in the room itself, to the outside, far from the first
+  r = await two([hall, ...room, end0, end1, D([14, 0, 8, 15, 2.1, 8.1])]); assert.ok(walk(r, 'Room').val < 4, JSON.stringify(walk(r, 'Room').val));
+  // upstairs with one stair, though the ground floor has two exits
+  const h = house(); r = await two(h.all.concat(D([10, 0, 1.5, 10.1, 2.1, 2.5])));
+  x = walk(r, 'Upstairs'); assert.equal(x.c, 'alone'); assert.ok(x.val > 8, String(x.val));
+});
+
+test('two ways out: the shortest way does not hide a good pair', async () => {
+  // S at the left, exits top right and bottom right; the shortest way crosses over
+  const l = [R('S', [0, 0, 0, 4, 2.6, 10]), R('Top', [4.1, 0, 6, 20, 2.6, 10]), R('Low', [4.1, 0, 0, 20, 2.6, 4]), D([4, 0, 7, 4.1, 2.1, 8]), D([4, 0, 1, 4.1, 2.1, 2]), W([4, 0, 0, 4.1, 2.6, 1]), W([4, 0, 2, 4.1, 2.6, 7]), W([4, 0, 8, 4.1, 2.6, 10]),
+    D([20, 0, 7, 20.1, 2.1, 8]), D([20, 0, 1, 20.1, 2.1, 2])];
+  assert.equal((await run(l, { kind: 'twoways', max: 6 })).results.length, 0);
+});
+
+test('a fire rating as people write it', () => {
+  for (const [t, n] of [['EI 60', 60], ['REI120', 120], ['EI2 30-S200', 30], ['60', 60], ['1.5 h', 90], ['2HR', 120], ['WBDBO 60 min', 60], ['0', 0], ['none', null], ['', null], [null, null], ['EI', null]]) assert.equal(C.minutes(t), n, String(t));
+});
+
+test('fire compartments: size and what is around them', async () => {
+  const fire = (n) => ({ psets: { P: { FireRating: n } } }), zone = (z) => ({ psets: { P: { Zone: z } } });
+  const make = (wall, door, za = 'A', zb = 'B') => [R('One', [0, 0, 0, 10, 2.6, 10], zone(za)), R('Two', [10.2, 0, 0, 20, 2.6, 10], zone(zb)), R('Three', [10.2, 0, 10.1, 20, 2.6, 15], zone(zb)),
+    parts('IfcWall', [10, 0, 0, 10.2, 2.6, 4], [10, 0, 5, 10.2, 2.6, 10], [10, 2.1, 4, 10.2, 2.6, 5]), D([10.05, 0, 4, 10.1, 2.1, 5], door && fire(door)), W([10.2, 0, 10, 20, 2.6, 10.1])].map((e, i) => (i === 3 && wall ? Object.assign(e, { props: { ...e.props, ...fire(wall) } }) : e));
+  const go = (l, rule) => run(l, { kind: 'compartments', key: 'P.Zone', min: 60, ...rule });
+  assert.equal((await go(make('EI 60', 'EI 60'))).results.length, 0);
+  // the door is weaker than the wall it is in; the wall has nothing stated
+  let r = await go(make('EI 60', 'EI 30')); assert.deepEqual(r.results.map((x) => [x.c, x.type, x.val]), [['weak', 'IfcDoor', 30]]);
+  r = await go(make('', 'EI 60')); assert.deepEqual(r.results.map((x) => [x.c, x.type, x.val]), [['weak', 'IfcWall', null]]);
+  // no wall at all between two compartments
+  const open = make('EI 60', 'EI 60').filter((e) => !(e.box.min.x >= 9.9 && e.box.max.x <= 10.3)); r = await go(open); assert.deepEqual(r.results.map((x) => x.c), ['openfire']);
+  // size, and a room without a compartment
+  r = await go(make('60', '60'), { max: 120 }); assert.deepEqual(r.results.map((x) => [x.c, x.text, Math.round(x.val)]), [['toobig', 'B', 146]]);
+  r = await go(make('60', '60', '')); assert.deepEqual(r.results.map((x) => [x.c, x.name.split(' ').pop()]), [['nozone', 'One']]);
+  // without names: what the rated walls enclose
+  r = await go(make('60', '60'), { key: '', max: 120 }); assert.deepEqual(r.rules.r.groups.map((g) => [g.name, Math.round(g.area), g.refs.length]), [['1', 146, 2], ['2', 100, 1]]); assert.deepEqual(r.results.map((x) => x.c), ['toobig']);
+  r = await go(make('60', ''), { key: '' }); assert.deepEqual(r.rules.r.groups.map((g) => g.refs.length), [3], 'a door without rating joins them');
+  r = await go(make('', ''), { key: '' }); assert.equal(r.rules.r.other, 0, 'no ratings: nothing judged'); assert.equal(r.results.length, 0);
+  // floors
+  const up = (n) => [R('Low', [0, 0, 0, 5, 2.6, 5], zone('A')), R('High', [0, 3, 0, 5, 5.6, 5], zone('B')), el('IfcSlab', [0, 2.7, 0, 5, 3, 5], n && fire(n))];
+  assert.equal((await go(up('60'))).results.length, 0); r = await go(up('30')); assert.deepEqual(r.results.map((x) => [x.c, x.type]), [['weak', 'IfcSlab']]);
+});
+
+test('a slide shares its text and what it highlights, never its picture', () => {
+  const { viewpointRecord } = require('../shared-log-core.js'), vp = { id: 'v', name: 'a', note: 'b', order: 3, snapshot: 'data:x', camera: { px: 1 }, show: { gids: ['g'] } };
+  assert.deepEqual(viewpointRecord(vp), { name: 'a', note: 'b', order: 3, camera: { px: 1 }, show: { gids: ['g'] } });
+  const big = viewpointRecord({ ...vp, show: { gids: Array(1000).fill('0123456789012345678901') } });
+  assert.equal(big.show, undefined); assert.equal(big.note, 'b'); // the slide itself still fits in the log
+});
