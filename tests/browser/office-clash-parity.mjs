@@ -41,6 +41,7 @@ import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
+const nativeHost = require('../_native-host.js');
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const MIME = {
@@ -493,7 +494,7 @@ try {
   // (minCandidates 0 so even the tiny office fixture goes through workers).
   async function installHarness(page) {
     const bridgeSrc = await readFile(join(root, 'addons', 'tauri-bridge.js'), 'utf8');
-    await page.evaluate(async (bridgeSrc) => {
+    await page.evaluate(async ({ bridgeSrc, hostSrc }) => {
       // ── mock Tauri commands + the real bridge addon (published after its self-check) ──
       let natErr = null;
       try {
@@ -501,40 +502,15 @@ try {
         const mod = await import(urls.js);
         await mod.default({ module_or_path: urls.wasm });
         const eng = new mod.Engine();
-        const enc = (rs) => { const o = [rs.length]; rs.forEach((r) => { if (r === undefined) o.push(-1); else { o.push(r.length); for (const x of r) o.push(x); } }); return new Float64Array(o).buffer; };
-        window.__natCalls = { register: 0, intersect: 0, mindist: 0 };
-        window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
-          if (cmd === 'engine_info') return { api: 1, threads: 4, meshes: 0, floats: 0, within: true };
-          if (cmd === 'register_meshes') {
-            window.__natCalls.register++;
-            const dv = new DataView(args.buffer, args.byteOffset, args.byteLength), n = dv.getUint32(0, true);
-            let off = 4 + 8 * n;
-            for (let i = 0; i < n; i++) { const id = dv.getUint32(4 + 8 * i, true), len = dv.getUint32(8 + 8 * i, true); eng.register(id, new Float32Array(args.buffer.slice(args.byteOffset + off, args.byteOffset + off + len * 4))); off += len * 4; }
-            return n;
-          }
-          if (cmd === 'unregister_mesh') return eng.unregister(args.id);
-          if (cmd === 'clear_meshes') { eng.clear(); return null; }
-          if (cmd === 'min_dist_within_batch') {
-            window.__natCalls.within = (window.__natCalls.within || 0) + 1;
-            const seed = new Float64Array(args.buffer.slice(args.byteOffset, args.byteOffset + 8))[0];
-            const u = new Uint32Array(args.buffer.slice(args.byteOffset + 8, args.byteOffset + args.byteLength)), out = [];
-            for (let i = 0; i < u.length; i += 2) out.push(eng.min_distance_within(u[i], u[i + 1], seed));
-            return enc(out);
-          }
-          if (cmd === 'intersect_batch' || cmd === 'min_dist_batch') {
-            window.__natCalls[cmd === 'intersect_batch' ? 'intersect' : 'mindist']++;
-            const u = new Uint32Array(args.buffer.slice(args.byteOffset, args.byteOffset + args.byteLength)), out = [];
-            for (let i = 0; i < u.length; i += 2) out.push(cmd === 'intersect_batch' ? eng.intersect(u[i], u[i + 1]) : eng.min_distance(u[i], u[i + 1]));
-            return enc(out);
-          }
-          throw new Error('command not allowed: ' + cmd);
-        } };
+        const host = (0, eval)('(' + hostSrc + ')')(eng);
+        window.__natCalls = host.calls;
+        window.__TAURI_INTERNALS__ = { invoke: host };
         (0, eval)(bridgeSrc);
         for (let i = 0; i < 200 && !window._ccNativeNarrow; i++) await new Promise((r) => setTimeout(r, 50));
         if (!window._ccNativeNarrow) natErr = 'bridge did not publish the native path (self-check failed?)';
       } catch (e) { natErr = String((e && e.message) || e); }
       window.__natErr = natErr;
-    }, bridgeSrc);
+    }, { bridgeSrc, hostSrc: nativeHost.toString() });
     const natErr = await page.evaluate(() => window.__natErr);
     if (natErr) fail('native mock setup: ' + natErr);
     await page.evaluate(() => {
@@ -549,7 +525,7 @@ try {
         setMode(mode) {
           for (const k of Object.keys(orig)) { if (orig[k]) window[k] = orig[k]; else delete window[k]; }
           const P = window._ccNarrowPool;
-          P.disabled = !(mode.startsWith('pool') || mode === 'native'); P.minCandidates = 0; P.minCandidatesHardOnly = 0; P.nativeMinCandidates = 0; P.forceJs = false; P.maxWorkers = 0;
+          P.disabled = !(mode.startsWith('pool') || mode === 'native'); P.minCandidates = 0; P.nativeMinCandidates = 0; P.forceJs = false; P.maxWorkers = 0;
           if (mode === 'native') { if (nat) window._ccNativeNarrow = nat; } else delete window._ccNativeNarrow;
           if (mode === 'js' || mode === 'pool-js') {
             for (const k of Object.keys(orig)) delete window[k];
@@ -656,8 +632,7 @@ try {
       if (mode === 'native' && last.candidates > 80) {
         const pl = last.pool;
         if (!pl || !pl.used || !pl.native || pl.fellBack || !(pl.pairsDone > 0)) fail(label + ' [native]: native pool did not do the narrow phase: ' + JSON.stringify(pl));
-        const calls = await page.evaluate(() => window.__natCalls);
-        if (!(calls.intersect > 0) && rules.hard) fail(label + ' [native]: no intersect_batch IPC calls seen');
+        if (!await page.evaluate(() => window.__natCalls.some((c) => c.pairs))) fail(label + ' [native]: no narrow requests seen');
       } else if (mode.startsWith('pool') && last.candidates > 80) { // <=80 candidates take the (synchronous) single-chunk path, which never pools
         const pl = last.pool;
         if (!pl || !pl.used || pl.fellBack || !(pl.pairsDone > 0)) fail(label + ' [' + mode + ']: worker pool did not do the narrow phase: ' + JSON.stringify(pl));
@@ -730,10 +705,10 @@ try {
     // 7-0. default engage thresholds: a hard-only run this small must NOT spin up workers
     const small = await page.evaluate(async ({ rules, opts }) => {
       window.__ccT.setMode('engine');
-      const P = window._ccNarrowPool; P.disabled = false; P.minCandidates = 800; P.minCandidatesHardOnly = 20000;
+      const P = window._ccNarrowPool; P.disabled = false; P.minCandidates = 800;
       return window.__ccT.run(rules, opts);
     }, { rules: hardR, opts: dense });
-    if (small.pool && small.pool.used) fail('hard-only run below minCandidatesHardOnly must not use the pool: ' + JSON.stringify(small.pool));
+    if (small.pool && small.pool.used) fail('hard-only run below minCandidates must not use the pool: ' + JSON.stringify(small.pool));
     else if (JSON.stringify(small.clashes) !== JSON.stringify(baseline)) fail('default-threshold run differs from the baseline');
     else console.log('THRESHOLD OK — hard-only run below the default engage threshold stays on the main thread (' + JSON.stringify(small.pool) + ')');
     // 7-1. kill switch: ?ccSafety=-detectWorkerPool must keep detection on the main thread even when forced

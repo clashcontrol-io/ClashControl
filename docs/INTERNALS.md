@@ -313,13 +313,9 @@ Some IFC files ship surveyor "project zero" / base-point reference markers as `I
 
 They carry no coordination value, so they're dropped from both the render list and the clash set at load time — same treatment the loader gives openings / spaces / grids (just matched by name, since the IFC type is a generic proxy).
 
-### 21.7 Tiered AI — basic assistant vs. your own LLM
+### 21.7 (removed) Tiered AI
 
-**Code reference:** in the NL-command routing logic.
-
-The built-in assistant (Groq) handles basic commands + light Q&A. Real clash-resolution / fix suggestions need a stronger model: route to the user's own LLM via the Connector when connected, otherwise nudge them to connect it in one click — warm-up toward the bring-your-own-LLM tier.
-
-Graduated autonomy: the envelope (`s.prefs.aiEnvelope`) decides what's allowed without escalation. `mode='nudge'` (default) routes clash-resolve to the user's own LLM if connected, else returns the connect message. `mode='suggest'` is the same path for now (own-LLM produces advice, never dispatches state).
+The built-in server assistant is gone; the user connects their own AI, see §21.71.
 
 ### 21.8 BVH LRU cache (bounded cross-run reuse)
 
@@ -408,9 +404,9 @@ The Splat reference-layers panel (just above) shows what's loaded via `_ccLoadSp
 
 ### 21.18 Type pset propagation via IfcRelDefinesByType
 
-**Code reference:** in `loadIFC()` after the main property loop.
+**Code reference:** `buildPropertyMap`; test: `tests/ifc-type-props-and-rooms.test.js`.
 
-Propagates type-level psets/quantities to instances. The main loop builds `propMap` entries for type entities (`IfcBeamType`, `IfcColumnType`, etc.) because they can be targets of `IfcRelDefinesByProperties`. We then copy those entries down to each related instance without overwriting instance-level assignments — so structural profile psets (`Pset_ProfileProperties`, `Pset_BeamCommon`, …) that live on the type become visible on each beam/column instance.
+What a type states goes for each of its elements. Two routes: sets related to the type with `IfcRelDefinesByProperties`, and `IfcTypeObject.HasPropertySets`, the normal one, which was not read until 2026-12-23 (a fire rating on a Revit door type looked missing). The element's own value wins, per property, not per set. The same function reads enumerated, list and bounded (set point) properties, and records what a property measures (`props.pk`).
 
 ### 21.19 Smart re-run memo (narrow-phase)
 
@@ -651,7 +647,7 @@ Rule: only changes that are faster with the same answer on every path (JS, state
 
 IfcVirtualElement / IfcAnnotation / IfcGrid are not building parts. Before, the main-thread fallback skipped their geometry and kept stub elements, while the worker (the default path) decoded, packed, drew and clashed them, and kept no stubs at all (neither for them nor for rooms without geometry).
 - **Loaders (identical by construction):** both call the same helpers. With any such element in the file, the stream runs over `_ccIfcStreamOrder`'s order minus them (`StreamMeshes`), so web-ifc never tessellates them — the expensive part; skipping in the callback only saved the copy-out. If the order probe cannot place every type, `StreamAllMeshes` runs and the callback drops them (same model). Files without them keep the plain `StreamAllMeshes` path, no probe. After the room pass: every in-scope one is noted `nonRenderable` (no `GetLine` per element — that cost more than it saved), then stub elements are appended — rooms without geometry, then the non-physical elements (props, storey, material, no meshes, empty box), in that order on both paths; a storey-scoped load keeps only the stubs on its storeys. Sharded loads: shard 0 does notes and stubs at global positions after the rooms; shards stream the order without them.
-- **Never clash:** `_ccIsNonPhysicalEl` in both sweeps (JS + WASM input), the local-engine payload and the snapshot context — so also when a source hands them geometry (GLB join strips it anyway; Revit drops grids by category; old caches). Rooms keep their own `includeSpaces` switch.
+- **Never clash:** `_ccIsNonPhysicalEl` in both sweeps (JS + WASM input) and the snapshot context — so also when a source hands them geometry (GLB join strips it anyway; Revit drops grids by category; old caches). Rooms keep their own `includeSpaces` switch.
 - **Visibility decision — kept hidden:** web-ifc 0.0.77 yields NO mesh for curve-based grids (`IfcGridAxis` polylines, FootPrint curve sets) or 2D annotations (polylines, text, fill areas) — measured on synthetic files — so "show grids as reference" needs a curve/line path neither loader has; the solids it does yield (3D annotation volumes, virtual boundaries) are not reference geometry worth drawing as building parts. Grids are read as data from their `IfcGridAxis` curves instead (§21.51).
 - **Geo cache `np:1`:** worker-written caches drew these elements and lacked the stubs; `_ccGeoCacheLacksSpaces` re-parses them once when the source IFC is stored. `_ccRestoredGeoMatchesCache` accepts a stub's empty (±Infinity) box.
 - **Found on the way:** the worker packed `props.typeId` in an `Int32Array`; IFC type codes reach 2^32, so IfcWall, IfcSpace, IfcVirtualElement … arrived negative. Now `Float64Array` (worker + shard merge); the differential harness compares every element's identity props, element order, stubs and the not-drawn report.
@@ -699,8 +695,7 @@ fail silently.
 | Port | App | Protocol | Client (this repo) | Server repo | Version contract |
 |---|---|---|---|---|---|
 | 19780 | Revit Connector | WebSocket + HTTP health GET / | `addons/revit-bridge.js` | ClashControlConnector | `EXPECTED_PROTOCOL_VERSION '1.0'`; semver handshake in status/pong, major mismatch hard-fails |
-| 19800 | Local clash engine | HTTP: GET /status, GET+POST /update, POST /detect | `addons/local-engine.js` | ClashControlEngine | version-agnostic; /status polled, version change forces reconnect |
-| 19801 | Local engine progress | WebSocket: progress/phase/complete | `addons/local-engine.js` | ClashControlEngine | optional — engine falls back to HTTP-only without websockets pkg |
+| 19800 | Local clash engine | HTTP: GET /status, POST /pair, GET+POST /update, POST /native/<session> | `addons/local-engine.js`, `addons/tauri-bridge.js` | ClashControlEngine | `/status` `native` must equal `NATIVE_API`; version change forces reconnect |
 | 19802 | Smart Bridge ↔ browser | WebSocket (tool relay) | `addons/smart-bridge.js` | this repo: `smart-bridge-server.js` (released as `bridge-v*`) | `bridge-version.json`; addon checks GitHub releases for updates |
 | 19803 | Smart Bridge chat/REST | HTTP: /chat, /llm/autodetect, /llm/config | `addons/smart-bridge.js`, Ask AI nudge | this repo: `smart-bridge-server.js` | /llm/autodetect 404 ⇒ pre-0.3.0 Connector, addon falls back to manual presets |
 | 49100–49115 | OpenAEC siblings (open-pointcloud-studio) | HTTP: /health probe, parallel port scan | `addons/openaec-bridge.js` | open-pointcloud-studio | `s.openaecBridge` state only; no UI consumer yet |
@@ -922,3 +917,117 @@ Every state key belongs to exactly one lifecycle, and lifecycle events only touc
 - **Element-scoped viewer state** (Viewer: selection + multi-select refs + outline, isolation refs) follows its model: on every `meshKey` change, refs whose model is gone or no longer has the element are dropped (project switch, delete, park); an isolation naming such an element ends.
 - **Addons** declare the scope of their `initState` keys in `stateScope`; `window._ccStateScope.unclassified()` lists any key without one (asserted by the browser test).
 - **Sharing links follow the local project.** The cloud project key is stored per local project (`cc_sharedProject@<local id>` → `{id, name, editKey}`, `_ccShareLink`); the shared-folder handle per local project (IndexedDB `cc_shared`/`handles`, key `shared:<local id>`). They used to be one per browser, so after a local project switch the shared project of A kept syncing — pulling into and recording from project B. Now `_switchProject` first fires `cc-project-leave` (before any dispatch, so neither the reset nor the next restore is recorded into A's log): the cloud session saves its outbox and leaves, the folder link detaches (`_detach`: outbox saved, markers cleared, link released, link generation bumped so an in-flight tick / write stops before touching another link). The next project's own link starts once its restore is done: the cloud through `_sharedStartPolling` (skipped while `switchingProject`), the folder on `cc-project-restored` (`_reconnectSaved`, no prompt; a lapsed permission waits for Link Folder). The old per-browser keys / the old `shared` handle are adopted once by the project open at the time. Deleting a local project removes its link (the shared project itself stays). Covered by `tests/browser/cloud-share.mjs`.
+
+### 21.65 Penetration depth of non-convex elements — push-out past a real face (2026-12-23)
+
+**Code reference:** `_ccSatDepthM` (hull value, unchanged), `_ccIsConvex`, `_ccPushCandidates`, `_ccSeparatedAt`, `_ccPushOutDepthM`, `_estimatePenetrationDepthM` (index.html, all in the worker kernel list); tests `tests/penetration-depth.test.js`, `tests/refine-depth-identity.test.js` (hull part).
+
+- **Fault.** The separating-axis estimate projects whole meshes, so it only sees the convex hull: a duct 20 mm into the leg of an L-shaped wall read 480 mm, a pipe 4 mm into an I-section's web 149 mm. Extent became `through` and structure x MEP severity critical instead of minor.
+- **Now.** Candidates are the pushes that bring one solid exactly past a face plane of the other lying in the overlap region, shortest first; the first one that the crossing certificates confirm on the moved mesh is the depth. Every accepted value is a translation that works: still a sound upper bound on the true MTD, never above the hull value. At most 24 checks per pair, else the hull value stays.
+- **Unchanged:** convex pairs, pairs with an open mesh (no defined inside), and every hit / contact / clearance verdict.
+- **Real model** (Schependomlaan, 13 subcontractor IFCs, hard run between all models): the same 542 rows; 35 row pairs got a smaller depth, none a larger one, all 35 pushes confirmed separating by the exact oracle; about 0.1 ms extra per pair on average, 15 ms at worst. A merged row can show another member than before, because the row shows its deepest pair.
+- **Rejected: grid signed distance fields** for the narrow phase. In a prototype a 25 mm grid of one 5 x 3 m wall took 13 MB and 0.5 s to build, missed 12 of 60 pipes piercing a 10 mm plate and all 60 piercing a 2 mm sheet; the exact JS search was faster per pair.
+
+### 21.66 Contact shading in walk mode — GTAO multiplied onto the normal frame (2026-12-23)
+
+**Code reference:** `_ccBuildAO`, `_ccRenderAO`, `_ccActivatePostFX`, the `_withAO` branch of the render loop (index.html); test: contact-shading step in `tests/browser/smoke.mjs`.
+
+- **Fault.** Standing still in walk mode switched to an `EffectComposer` chain (SAO, outline) with no output pass. three applies tone mapping and sRGB only when it draws to the canvas, so every stop / start of walking jumped in brightness; the SAO settings blacked out roofs and corners, and the antialiasing was lost.
+- **Now.** Every frame is drawn to the canvas the same way. Standing still, `GTAOPass` computes the occlusion offscreen (`output = Off`) and one full-screen multiply darkens the creases. Radius is 35 cm in scene units (walk unit scale). Transparent meshes below 0.9 opacity cast none. Skipped while clipping planes are active (its normal pass ignores them).
+- **Removed:** EffectComposer, RenderPass, SAOPass, OutlinePass and the never-loaded SMAA. The edge overlay already marks the selection.
+
+### 21.67 Broad phase survives empty boxes; dismissal survives eviction (2026-12-23)
+
+**Code reference:** `_frameM` / `sweepMargin` in `_detectClashesCore`, the empty-box skip in both sweeps, `_ccElementRootBox`, `_ccPairDismissed`; test: empty-box step in `tests/browser/smoke.mjs`.
+
+- **Fault 1.** `sweepMargin` adds a Float32 slack scaled by the largest box coordinate. An element without geometry (Revit's `IfcAnnotation`) has an empty box (min +Infinity, max -Infinity), so the margin became Infinity and every pair of the building was a candidate. Now non-finite extents are ignored and empty boxes never enter the sweeps.
+- **Fault 2.** `_ccPairDismissed` fetched both elements' world triangles only to read their root box. With more elements than the detection cache holds (2,500) that evicted and re-extracted meshes on nearly every pair (8.5 million evictions in one run). The root box is now kept per element for the run (`_ccElRootBox`; dropped wherever the element's caches are dropped).
+- **Schependomlaan, 13 subcontractor IFCs, 4,977 elements:** hard run 189 s -> 1.1 s, default run 36 s -> 1.5 s; candidates 10,846,971 -> 9,277; raw clashes identical (869 and 1,005). Merged rows 542 -> 545 and 664 -> 663: the infinite margin also made all sweep keys equal, so segments were merged in file order instead of in sweep order.
+
+### 21.68 Colours and transparency as the model states them (2026-12-23)
+
+**Code reference:** `ccNormalizeIfcStyles` (called right after every `OpenModel`, serialized into the worker), `_ccPartLook`, `_hasPane` (render-style swap); test: `tests/ifc-surface-styles.test.js`, `tests/ifc-type-props-and-rooms.test.js`.
+
+- **Reader gaps.** web-ifc 0.0.77 ignores: a material on the TYPE (common in Revit files), transparency on `IfcSurfaceStyleShading` (IFC4), a surface style listed after a curve style, presentation-layer styles, indexed colour maps. The normaliser rewrites those few lines in the open model, never in the file, before the first geometry call. A colour map gives an item its most used colour. A style per `IfcFace` is still not read.
+- **Viewer overrides.** Shaded / Rendered forced walls, slabs, railings, curtain walls, doors and more opaque, and every part of a window to glass. Now the stated colour and transparency win. Names and types decide only for a part without a style (web-ifc's opaque white), and never when the element has a stated see-through part. `IfcMember` stays solid: Revit gives mullions the curtain wall's glass material.
+- **GLB + IFC pairs.** The first geometry's colour was painted over all parts, on a material shared with other elements; material names were not read at all.
+- **Rooms without a solid.** Some exports (ArchiCAD, IFC2x3) give a room only a `FootPrint` outline and a bounding box; web-ifc draws neither. The normaliser adds the solid they describe (outline × box height). In the Schependomlaan model that is 94 of 100 rooms.
+- **Cache:** `cl:2`; older geometry caches are re-read once.
+
+### 21.69 A new file of a loaded model is a version (2026-12-23)
+
+**Code reference:** `_ccFindModelByName`, `_ccFindModelVersionOf`; tests: `tests/model-new-version.test.js`, last step of `tests/browser/model-compare.mjs`.
+
+Same name (capitals, separators and "(1)" do not count), else at least half of the elements of the larger model shared by GlobalId, or 80% by type + box: the file replaces the loaded model as its next version, with the comparison. It used to need the exact name; anything else asked "Load anyway?" and loaded a second copy. An extract of a larger model stays separate. So does a copy of a building somewhere else: same GlobalIds, but the boxes of the two models do not touch (replacing it would lose the first). Files picked together never replace each other by content, only by name (`_together`). The GLB + IFC path follows the same rule.
+
+### 21.70 Workers read the IFC from disk in blocks (2026-12-23)
+
+**Code reference:** `_reader` in `_ifcWorkerMain`; test: `tests/browser/shard-load.mjs`.
+
+A shard worker opens the `File` with `OpenModelFromCallback` + `FileReaderSync` (64 MB blocks) instead of holding a full copy of it, and the transferred buffer of the main worker is dropped once parsed. With n workers that saves about n times the file size at the peak.
+
+### 21.71 ClashControl as an MCP server (2026-12-23)
+
+**Code reference:** `_COMMANDS` / `_TOOLS` / `window._ccTools` in `addons/smart-bridge.js`, `ClashControl.commands` / `.tools`, `AiConnect`, `_ccEnableAddon`, `bridge-headless.js`; tests: `tests/ai-tools.test.js`, `tests/browser/ai-first.mjs`. How to use: `docs/MCP_BUILD_GUIDE.md`.
+
+- **One registry, two entries.** 66 separate tools became commands behind `list_commands` + `run_command`; the command palette is in the same list. `mouse_in_view` / `press_key` send real events to the canvas, so selecting, measuring, orbiting and walking are the app's own code. `list_controls` / `use_control` reach every visible control. Old names still work on `/call/{name}`.
+- **Dialogs would freeze the page:** `_quiet` answers `alert` / `confirm` / `prompt` during a command ("no" unless `confirmed_by_user`) and hands the question to the AI.
+- **Dead commands fixed:** sort, render style, theme, grid / axes / markers, fly to clash, create and switch project sent actions the reducer did not know, and reported success. The test compares every dispatched action with the reducer.
+- **Headless:** `mcp-server.js --mcp --headless` starts bridge + invisible browser with `?connect=ai`. `open_model {path}`: the bridge offers that one file once at `/file/<random>`, to the paired page only.
+- **Ask AI:** the client no longer calls `/api/nl` (the endpoint stays for old clients). Without an AI the panel shows the connect card; the fixed offline commands still work from the palette. With a model behind the bridge (`/llm/health`) the panel is its chat.
+
+### 21.72 One Rust clash core for browser, desktop app and installable engine (2026-12-23)
+
+**Code reference:** `engine/src/refine.rs` (`narrow`), `engine/src/native.rs`, `_wkPair` / `_runJob` in `_ccNarrowWorkerMain`, `_ccJsMeshIntersectRef.records`, `addons/tauri-bridge.js`, `addons/local-engine.js`; tests: `refine-parity`, `narrow-worker`, `tauri-bridge`, `local-engine-units`, `tests/browser/office-clash-parity.mjs`.
+
+- **The installable engine (`ClashControlEngine`, port 19800) stays.** Owner's decision; don't remove it without asking. Its clash code is now this repo's `engine/` crate as a C library in the small Python shell (install, URL scheme, self-update). The Python kernel needed 44–92 s for 14,546 pairs in a 4-core container; the Rust one 0.08–0.17 s.
+- **A pair is judged completely in Rust:** hit, clearance, crossing or contact, nesting, depth, as one 17-float record (`_NP_REC`). Before, workers did the last three in JavaScript. In WASM bit-identical to the JavaScript; the workers and the native bridge compare whole records before they use it.
+- **Rules exist once, in `index.html`.** The engine used to have its own copy, with a gate for what it could not do. Now it gets pairs and returns records.
+- **More exact than the browser:** compiled natively, `limit()` in refine.rs allows more directions, checks and vertices per pair. A higher limit can only make a depth smaller, never change hit or distance. On Schependomlaan 128 of 36,152 records got a smaller depth against the old limits (for example 326 → 77 mm). The browser's `_CC_SAT_MAX_AXES` went from 32 to 128 for the same reason (that covers most of it).
+- **Transport.** One POST per 1,280 candidates, bodies as `Blob` (a 32 MB typed array takes Chrome 1 s, a Blob 0.08 s; Playwright's `route()` adds 0.8 s, so measure without it). Requests go in order; the next is written while the engine works. Shapes stay in the engine, by the identity of the triangle array.
+- **Hard-only runs use the workers from 800 pairs** (was 20,000): since a worker does the whole pair it pays there too.
+- **Measured** (4 cores, so 3 threads; whole run in the app, ms, hard only / with 50 mm clearance):
+
+| Model | Browser, old | Browser, new | Engine |
+|---|---|---|---|
+| Schependomlaan, 4,977 elements | | 644–766 / 609–652 | 305–314 / 471 |
+| generated, 2,316 very detailed elements | 1,080 / 977–1,208 | 472–532 / 525–674 | 436–583 / 489–508 |
+| generated, 21,982 elements | 720 / 1,271–1,360 | 524–640 / 908–995 | 475–695 / 757–955 |
+| the same, many very detailed | | 3,245–3,486 / 1,990–2,428 (hard only before the new threshold) | 1,263–1,529 / 1,434–1,903 |
+
+- The engine alone does the 395 MB of the last row in 4.7 s on 1 thread, 3.1 s on 2, 2.1 s on 3. Beyond 4 cores nothing was measured. What is left of a run is mostly the browser preparing triangles and making the list.
+- **No GPU.** WebGPU shaders have 32-bit floats only, so a GPU could at most discard pairs that the f64 code then checks again, and the shapes would have to be copied once more. No GPU was available to measure it.
+
+### 21.73 Source files: stored as files, big ones read from disk (2026-12-23)
+
+- `ifcFiles` records keep the `File` itself in `buffer` (a Blob on the browser's disk; older records: an ArrayBuffer). Saving no longer reads the whole file into memory, and opening a project no longer reads every source file into memory. Always read a record through `_ccEntryFile` / `_ccEntryBuffer`.
+- From 200 MB (`DISK_FILE_MIN`), where the browser has the File System Access API (Chrome / Edge on a computer), the record holds `{handle, mtime}` and no copy. `f._ccHandle` is set where a file enters: `_ccPickFiles` (picker), `_ccDroppedFiles` (drop), the watched folder. A file from anywhere else (AI, script) has no handle and is copied. Setting: General → Import → "Big IFC files" (`prefs.bigFiles`, `'copy'` keeps copies).
+- The next visit normally needs neither the file nor permission: the geometry cache rebuilds the model. Without a usable cache the browser wants a click before it asks permission, so the model is listed as parked with Restore (`PARK_MODEL` with `model`). A moved file and a file changed since are reported (`err.ccDisk`, `mtime`).
+- Other browsers keep a copy and get one notice per session pointing to Chrome / Edge (`_ccNudgeDiskBrowser`; also when storage is full), plus the text in Settings.
+- Reading and building a model still needs memory for its geometry; this removes the copy of the source, not that. Test: `tests/browser/disk-files.mjs`.
+
+### 21.74 Model check: rule sets, classes, takeoff (2026-12-23)
+
+**Code reference:** `addons/checks.js` (engine, `window._ccChecks`), "Model check" block before `DataQualityPanel` in `index.html` (`ModelCheckPanel`, `_ccCk*`), `templates` in `regulations/*.json`; tests: `tests/checks.test.js`, `tests/browser/model-check.mjs`, `cloud-share.mjs`, `ai-first.mjs`.
+
+- **Why.** Offices keep Solibri for one weekly loop: run a saved rule set, walk the results, accept or reject with a remark, report, and next week see only what is new; plus quantities to Excel. That loop is what this does. The property rules (§21.62), IDS and national standards stay in Data Quality; a rule of kind `ids` runs an IDS file inside a set.
+- **One vocabulary** for rules, classes and takeoffs: a key (`@type`, `@storey`, `@class:<id>`, …, `#area`, `#volume`, …, or a property `Pset.Name`), an operator (`is isnt has set unset gte lte`; `*` and `?` match, `;` is "one of") and a filter that is read top to bottom (`add` / `and` / `not`). Lengths are metres.
+- **Escape routes (`escape`):** the longest walk from any spot in a room to an exit, with the route (`result.path`, drawn by `_highlightRefs(refs, ghost, route)`). One graph over all rooms, one Dijkstra from the exits. A room is its exact outline, cut from its solid 1 m above the floor (`outline`); a route goes straight and bends 5 cm from inner corners, so distances are a little shorter than codes that ask 0.3 m from walls. Rooms are joined by doors, openings without a door (`props.openings`), edges where two rooms touch and nothing stands between them (tested at 0.3, 1 and 1.8 m), and stairs / ramps (`treads`; handrails and newel posts are not treads; stepping off only at the ends, landings and slope ends, and not through a wall). In a tall room a route above the floor needs a slab under it. Doors, openings and stairs only lead where nothing stands in between (`shut`). Spaces marked external are outdoors; a space whose volume is mostly other spaces is a gross area, not a room; a few rooms inside it are cut out. The same room in a second file is judged once. A room with floor that cannot get out is `noexit` with that area. Rooms with an open mesh, a low ceiling or another floor level more than 1 m away count in `skipped`, and the rule shows it.
+  Exits: the doors or rooms the user picks, else doors to outside (`outdoors`: a line of sight away from the building; not when `IsExternal` is false) on ground level. Ground is decided per building (rooms of a model above or beside each other): the storey at level 0 and everything below it, without such a storey its lowest rooms, or the storey above those when only that has a door. In doubt there is no exit rather than a balcony; `rec.unsure` (exits on two levels, or the second storey) shows as a remark. `rec.exits` = the exits used, shown in 3D by the Exits button. `width` leaves out narrower doors. No exits = nothing judged, and it says so. The 30 m of the ready-made rule is a working value, not a norm. Limits: furniture and the width of passages inside a room are ignored; a mezzanine nobody can reach is not noticed; when the facade is in a file that is not open, an inner door to an unmodelled room can count as an exit (look at the exits); two flights in one stair solid that run side by side at the same height count as one.
+- **Storey heights** (`storeysOf`): the file gives levels from the building's own zero; when every storey's walls, doors and rooms stand the same distance higher, the storeys move with them (site placed above sea level).
+- **Two separate ways out (`twoways`):** same net as `escape`. For each room: the metres walked before two ways to different exits exist that share no door, opening or stair; ways closer than 2 m in one room count as one (`APART`). First the shortest way, then an A* for the way that shares least (`twoWays`); dead ends are stripped once per net (`live`). Results: `noexit`, `oneway`, `alone`, with `path` and `path2`. The 15 m in the ready-made set is a working value, not a norm; many homes need only one way.
+- **Fire compartments (`compartments`):** with `key`, rooms with the same value are one compartment (`@system` holds IfcZone membership); without it, the rooms that no element rated `min` minutes or more keeps apart. `between` samples what lies between two neighbouring rooms, sideways and up; `minutes` reads `60`, `EI 60`, `REI120`, `1 h`. Results: `nozone`, `toobig` (rooms only, no wall area), `weak`, `openfire`. `rec.groups` = the compartments, `rec.other` = how many; with 0 nothing is judged and the panel says so. Not looked at: ducts and pipes through a wall, transoms, facades.
+- **Slides:** a slide is a viewpoint with `note`, `order` and `show` (GlobalIds, colours, routes: put back by `_ccSlideShow`). Pictures are not saved: `_ccSlidesPdf` takes the missing ones again before it opens the print page, as a tab in the background draws nothing. Shared through the log like other viewpoints (`VIEWPOINT_FIELDS`).
+- **Rule kinds:** `value` · `agree` (parts of a relation) · `alike` (elements of one type) · `unique` · `gap` (distance at least) · `reach` (something within) · `front` (free space at a door) · `inside` (every element in a room) · `holds` (rooms contain) · `storey` · `program` (room list pasted from Excel) · `escape` · `twoways` · `compartments` · `ids`. `cross` = only between models. `after` = only elements that passed / failed another rule. A rule never reads as "nothing found" when it did not look: `problem` (cannot run), `other: 0` (no elements in the second group), `skipped` (elements without a usable shape) show as a remark and a dash instead of a tick, in the panel, the Excel report and the AI answer.
+- **Quantities:** what the file states, in its declared unit; else measured from the triangles, and the table says how many were measured. `_ccComputeTakeoff` and the element menu use the same function. A column says how many elements have no value and are not in its total.
+- **Measuring** (`measure`): faces that touch inside an element cancel out (layers); a flat piece must satisfy volume = area × thickness; round and cornered walls come from their plan; doors and windows are width × height. When the shape does not answer for certain (not closed, leaves with a cavity) the value is empty, never a guess. Checked against the quantities ArchiCAD wrote into the Schependomlaan model: walls, slabs and all 100 rooms agree, apart from slivers thinner than they are wide.
+- **Property units:** `props.pk` (one object per model, `Pset.Name` → l / a / v, from the IFC measure type) turns lengths, areas and volumes into metres. A bare number without a measure type is read in the unit the limit is written in.
+- **Text is text:** "1.10" is not "1.1"; only values the file states as numbers compare as numbers.
+- **Decisions** (`checks.decisions[key] = {d, by, at, note, val, sg, pl}`) hold as long as the value is the same (5 %) and the rule asks the same (`sg`, the rule without its name, filter and severity); after that the result is open again, marked changed. The key starts with the rule set, so two sets never share a decision. Undo touches only the results it was about.
+- **New GlobalIds do not lose decisions.** A result has a place: rule, category, IFC type, centre and size in centimetres. `compare` gives a result the key it had when the same place is found, from the last run or from the decision itself (`pl`, so also for a colleague who never ran the set). On two real weekly exports in which every GlobalId had changed, all 1,106 results were recognised. Clashes do the same (`clash-reconciliation-core.js`: same two types and models, same point, and every old element that differs is no longer in the loaded models — `options.known`; without that a denied clash with the architect's wall would hide one with the engineer's wall at the same place).
+- **Solved** counts only results of rules that ran, and nothing when fewer models are open than last time.
+- **Sharing:** kind `check` in the change log. `sets|<id>`, `classes|<id>`, `takeoffs|<id>` (field `item`) and `d|<result key>` (fields `d`, `note`). Results of a run are not shared; everyone runs on their own model. Keys over 160 characters are hashed.
+- **Own Excel layout:** `fillTemplate` repeats the line with `<column name>` cells; formulas in that sheet follow (a range over the line covers all lines) and Excel recalculates on opening.
+- **Dutch templates** (`BIM basis ILS`, NL-SfB) are data in `regulations/nl.json`, `verified: false`.
+- **AI:** `get_model_checks`, `save_model_check`, `run_model_check`, `decide_model_check`, `add_slides`, `takeoff`.
+- **Not there:** reading Solibri `.cset` files, automatic column widths per office report.

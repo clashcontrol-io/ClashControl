@@ -13,7 +13,8 @@
 // drive it with a fake dispatch.
 //
 // Targets: `clash` (by clash identity), `issue` / `note` / `viewpoint` (by
-// id). Records carry decisions only — never geometry, pictures or results.
+// id), `check` (model check, §21.74: `d|<result key>` = a decision,
+// `sets|<id>` / `classes|<id>` / `takeoffs|<id>` = one rule set, class table, takeoff). Records carry decisions only — never geometry, pictures or results.
 (function(/** @type {any} */ root, factory) {
   var api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -36,7 +37,8 @@
   // record itself (author, ts), so two people denying is never a conflict;
   // two different reasons are.
   var CLASH_EXTRA_FIELDS = ['deniedReason'];
-  var VIEWPOINT_FIELDS = ['name'];
+  var VIEWPOINT_FIELDS = ['name', 'note', 'order'];
+  var CHECK_LISTS = ['sets', 'classes', 'takeoffs'];
   var hasOwn = function(o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   /** @param {any} v */
   function clone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
@@ -64,8 +66,8 @@
     // in the local log — this user's view keeps their edit — but teammates
     // never get them, so the user is told: id → {id, kind, key, field, reason, ts}.
     var rejected = Object.create(null);
-    var n = 0, recorded = false;
-    var last = { clashes: null, issues: null, comments: null, viewpoints: null };
+    var n = 0, recorded = false, hold = false;
+    var last = { clashes: null, issues: null, comments: null, viewpoints: null, checks: null };
     /** @type {{clashes:any, map:Map<string, any[]>, alias:Map<string, any[]>}} */
     var clashIndex = { clashes: null, map: new Map(), alias: new Map() };
     var pendingScan = [];            // issue lists before a confirm (their new issues get published)
@@ -98,7 +100,7 @@
     // ── Outbox (localStorage: survives a closed tab) ──────────────────
     function saveOutbox() {
       var ls = env.storage;
-      if (!ls) return;
+      if (!ls || hold) return; // hold: a batch writes once, at its end
       try {
         if (outbox.length) ls.setItem(obKey, JSON.stringify({ pk: env.projectKey, ts: now(), recs: outbox }));
         else ls.removeItem(obKey);
@@ -171,6 +173,26 @@
       }
       return out;
     }
+    // Model check: `item` is a whole set / table / takeoff; a decision is
+    // {d, val, sg, pl} in `d` and its remark in `note`.
+    function plain(x) { if (!x) return null; var o = clone(x); delete o._sharedConflict; return o; }
+    function verdict(x) { return x && x.d ? { d: x.d, val: x.val == null ? null : x.val, sg: x.sg || '', pl: x.pl || '' } : null; }
+    // Calls put(key, field, value, before) for what differs between two `checks`.
+    function checksDiff(a, b, put) {
+      CHECK_LISTS.forEach(function(l) {
+        if ((a || {})[l] === (b || {})[l]) return;
+        var old = {}, seen = {};
+        ((a || {})[l] || []).forEach(function(x) { old[x.id] = x; });
+        ((b || {})[l] || []).forEach(function(x) { seen[x.id] = true; if (old[x.id] !== x) put(l + '|' + x.id, 'item', plain(x), plain(old[x.id])); });
+        Object.keys(old).forEach(function(id) { if (!seen[id]) put(l + '|' + id, 'item', null, plain(old[id])); });
+      });
+      var da = (a || {}).decisions || {}, db = (b || {}).decisions || {};
+      if (da !== db) Object.keys(Object.assign({}, da, db)).forEach(function(k) {
+        if (da[k] === db[k]) return;
+        put('d|' + k, 'd', verdict(db[k]), verdict(da[k]));
+        put('d|' + k, 'note', (db[k] || {}).note || '', (da[k] || {}).note || '');
+      });
+    }
     function issueCreated(it) {
       if (!it || !it.id || C.fieldState(log, C.groupKey('issue', it.id, 'created'))) return;
       record('issue', it.id, 'created', C.issueRecord(it), null);
@@ -239,6 +261,21 @@
         }
       } else if (t === 'DEL_VIEWPOINT' && a.id) {
         if ((prev.viewpoints || []).some(function(x) { return x.id === a.id; })) record('viewpoint', a.id, 'deleted', true, null);
+      } else if ((t === 'SET_CHECKS' && !a.replace && a.v) || t === 'DECIDE_CHECKS') {
+        var ck = prev.checks || {}, after = Object.assign({}, ck, a.v);
+        if (t === 'DECIDE_CHECKS') {
+          after = Object.assign({}, ck, { decisions: Object.assign({}, ck.decisions) });
+          (a.v || []).forEach(function(x) { if (x.to) after.decisions[x.k] = x.to; else delete after.decisions[x.k]; });
+        }
+        hold = true;
+        try {
+          checksDiff(ck, after, function(key, f, v, was) {
+            record('check', key, f, v, was);
+            var own = key.slice(0, 2) === 'd|' ? (ck.decisions || {})[key.slice(2)] : (ck[key.slice(0, key.indexOf('|'))] || []).find(function(x) { return x.id === key.slice(key.indexOf('|') + 1); });
+            if (own && (own._sharedConflict || []).length) conflictedTargets.push(C.targetKey('check', key));
+          });
+        } finally { hold = false; }
+        saveOutbox();
       }
       var did = recorded;
       if (did && env.onRecorded) env.onRecorded('edit');
@@ -320,6 +357,7 @@
         if (!vp || !vp.id || !vp.camera || C.fieldState(log, C.groupKey('viewpoint', vp.id, 'created'))) return;
         seedOne('viewpoint', vp.id, 'created', vpRecord(vp, st), null);
       });
+      checksDiff(null, st.checks, function(key, f, v) { if (v) seedOne('check', key, f, v, null); });
       try { if (ls && markKey) ls.setItem(markKey, mark); } catch (e) { /* no storage */ }
       if (outbox.length === before) return false;
       stats.records += outbox.length - before;
@@ -423,6 +461,34 @@
       var notes = new Map(); (st.comments || []).forEach(function(c) { notes.set(c.id, c); });
       var vps = new Map(); (st.viewpoints || []).forEach(function(v) { vps.set(v.id, v); });
       function dd(a) { d(a); cnt++; }
+      /** @type {any} */
+      var checks = null;
+      function checkTarget(key, ts, mk, sig) {
+        var i = key.indexOf('|'), l = key.slice(0, i), id = key.slice(i + 1), ck = checks || st.checks || {};
+        /** @param {any} patch */
+        function put(patch) { checks = Object.assign({}, ck, patch); }
+        if (l === 'd') {
+          var cur = (ck.decisions || {})[id], fd = ts.fields.d, fn = ts.fields.note;
+          var v = fd && fd.known ? fd.value : verdict(cur), nt = fn && fn.known ? fn.value || '' : (cur || {}).note || '';
+          if (C.same(v, verdict(cur)) && (!v || nt === ((cur || {}).note || '')) && markerSig((cur || {})._sharedConflict) === sig) return;
+          var h = fd && fd.heads[fd.heads.length - 1], next = Object.assign({}, ck.decisions);
+          if (!v && !mk) delete next[id];
+          else {
+            next[id] = Object.assign({}, v, { note: nt, by: h && h.user !== env.userId ? who(h) : (cur || {}).by || '', at: h ? h.ts : (cur || {}).at });
+            if (mk) next[id]._sharedConflict = mk;
+          }
+          put({ decisions: next });
+        } else if (CHECK_LISTS.indexOf(l) >= 0) {
+          var f = ts.fields.item, list = ck[l] || [], at = list.findIndex(function(x) { return x.id === id; }), was = at >= 0 ? list[at] : null;
+          if (!f || !f.known && !mk) return;
+          var item = f.known ? f.value : plain(was);
+          if (C.same(item, plain(was)) && markerSig((was || {})._sharedConflict) === sig) return;
+          var out = list.slice();
+          if (item) { item = Object.assign({}, item, { id: id }); if (mk) item._sharedConflict = mk; if (at >= 0) out[at] = item; else out.push(item); }
+          else if (at >= 0) out.splice(at, 1);
+          put({ [l]: out });
+        }
+      }
       tks.forEach(function(tk) {
         var i = tk.indexOf('\u0001'), kind = tk.slice(0, i), key = tk.slice(i + 1);
         var ts = C.targetState(log, kind, key), mk = markers(ts), sig = markerSig(mk);
@@ -478,6 +544,8 @@
           }
           if (markerSig(ln._sharedConflict) !== sig) { patchN._sharedConflict = mk; anyN = true; }
           if (anyN) dd({ t: 'UPD_COMMENT', id: key, u: patchN, _fromSync: true });
+        } else if (kind === 'check') {
+          checkTarget(key, ts, mk, sig);
         } else if (kind === 'viewpoint') {
           var crV = ts.fields.created, lv = vps.get(key);
           if (isDeleted(ts) || issueGone(crV)) { if (lv) dd({ t: 'DEL_VIEWPOINT', id: key, _fromSync: true }); return; }
@@ -494,6 +562,7 @@
           if (anyV) dd({ t: 'UPD_VIEWPOINT', id: key, u: patchV, _fromSync: true });
         }
       });
+      if (checks) dd({ t: 'SET_CHECKS', v: checks, _fromSync: true });
       if (nRestore) dd({ t: 'CLASH_BATCH_RESTORE', prev: restore, keepIssueIds: null, _fromSync: true });
       stats.projected += cnt;
       return cnt;
@@ -503,7 +572,7 @@
       if (!st) return;
       var out = [];
       recs.forEach(function(r) {
-        if (r.user === env.userId || r.target.kind === 'viewpoint') return;
+        if (r.user === env.userId || r.target.kind === 'viewpoint' || r.target.kind === 'check') return;
         var targetId = r.target.kind === 'clash' ? (clashesFor(st, r.target.key)[0] || {}).id : r.target.key;
         if (!targetId) return;
         out.push({ id: r.id, ts: r.ts, user: who(r), type: r.target.kind === 'clash' ? 'clash_update' : (r.field === 'created' ? 'issue_created' : r.field === 'deleted' ? (r.value === true ? 'issue_deleted' : 'issue_update') : 'issue_update'),
@@ -538,6 +607,7 @@
         if (st.issues !== last.issues) { allOf('issue').forEach(function(t) { touched.add(t); }); last.issues = st.issues; }
         if (st.comments !== last.comments) { allOf('note').forEach(function(t) { touched.add(t); }); last.comments = st.comments; }
         if (st.viewpoints !== last.viewpoints) { allOf('viewpoint').forEach(function(t) { touched.add(t); }); last.viewpoints = st.viewpoints; }
+        if (st.checks !== last.checks) { allOf('check').forEach(function(t) { touched.add(t); }); last.checks = st.checks; }
       }
       var projected = touched.size ? project(touched, st) : 0;
       if (o.remote && o.remote.length) history(o.remote, st);
@@ -589,6 +659,10 @@
       function mine(m) { return m && m.some(function(x) { return x.src === env.src || !x.src; }); }
       (st.clashes || []).forEach(function(c) { if (mine(c._sharedConflict)) { restore[c.id] = { _sharedConflict: undefined }; any = true; } });
       if (any) d({ t: 'CLASH_BATCH_RESTORE', prev: restore, keepIssueIds: null, _fromSync: true });
+      var ck = st.checks || {}, u = {};
+      CHECK_LISTS.forEach(function(l) { if ((ck[l] || []).some(function(x) { return mine(x._sharedConflict); })) u[l] = ck[l].map(plain); });
+      Object.keys(ck.decisions || {}).forEach(function(k) { if (mine(ck.decisions[k]._sharedConflict)) { u.decisions = u.decisions || Object.assign({}, ck.decisions); u.decisions[k] = plain(ck.decisions[k]); } });
+      if (Object.keys(u).length) d({ t: 'SET_CHECKS', v: u, _fromSync: true });
       (st.issues || []).forEach(function(i) { if (mine(i._sharedConflict)) d({ t: 'UPD_ISSUE', id: i.id, u: { _sharedConflict: undefined }, _fromSync: true }); });
       (st.comments || []).forEach(function(c) { if (mine(c._sharedConflict)) d({ t: 'UPD_COMMENT', id: c.id, u: { _sharedConflict: undefined }, _fromSync: true }); });
       (st.viewpoints || []).forEach(function(v) { if (mine(v._sharedConflict)) d({ t: 'UPD_VIEWPOINT', id: v.id, u: { _sharedConflict: undefined }, _fromSync: true }); });

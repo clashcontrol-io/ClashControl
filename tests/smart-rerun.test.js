@@ -257,11 +257,8 @@ test('carry-over re-emits a fresh clone of the pristine snapshot; recorded snaps
   assert.match(src, /_nextSnaps\.set\(_pairKey\(pair\.mA, pair\.eA, pair\.mB, pair\.eB\), \{ \.\.\.clash \}\)/);
 });
 
-test('rules.fullRerun bypasses the baseline; a local-engine run invalidates it', () => {
+test('rules.fullRerun bypasses the baseline', () => {
   assert.match(src, /var _memo = \(!rules\.fullRerun && _sigNow && _ccRunMemo && _ccRunMemo\.sig === _sigNow\) \? _ccRunMemo : null;/);
-  const local = between('if (useLocal) {', '} else {\n      work = _browserDetect');
-  assert.match(local, /_ccRunMemo = null;/);
-  assert.match(local, /_ccAnnotateClashes\(result, models\)/);
 });
 
 test('removing / replacing a model drops the baseline', () => {

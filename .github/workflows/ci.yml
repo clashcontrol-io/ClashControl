@@ -193,7 +193,7 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          npm install --no-save playwright@1
+          npm install --no-save playwright@1 jszip@3.10.1
           npx playwright install --with-deps chromium
 
       - name: Run IFC worker vs. main-thread-fallback fingerprint differential
@@ -217,6 +217,9 @@ jobs:
       - name: Property rules + colour by property — authored in the UI, counts / issue / CSV / IDS match, legend counts match the elements
         run: node tests/browser/property-rules.mjs
 
+      - name: Model check in Chromium (rules, decisions across versions, classes, takeoff)
+        run: node tests/browser/model-check.mjs
+
       - name: Coordination matrix cells — clearance / off / severity per discipline pair, identical on JS / WASM / Engine / pool
         run: node tests/browser/matrix-rules.mjs
 
@@ -234,6 +237,15 @@ jobs:
 
       - name: Model version comparison — moved / reshaped / property / added / removed counts on the model card, Navigator filter, changed-elements view, CSV
         run: node tests/browser/model-compare.mjs
+
+      - name: ClashControl as an MCP server without a window — open, check, measure, walk, export; the Connect AI card
+        # not Playwright's own build: started without Playwright it has no sandbox on this runner
+        env:
+          CC_CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+        run: node tests/browser/ai-first.mjs
+
+      - name: Big IFC files read from disk without a copy; other browsers keep one and are told
+        run: node tests/browser/disk-files.mjs
 
       - name: Section planes follow a building rotated in plan
         run: node tests/browser/section-plane-alignment.mjs

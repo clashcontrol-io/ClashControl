@@ -205,7 +205,7 @@ makes every cut visible and reversible.
 3. **Camera polish**: zoom-out honors the cursor (zoom-in already does, `:7251`);
    Shift+left-drag pan fallback (pan is middle-mouse-only, `:7158`); double-click =
    frame; optional inertia. The drive-forward zoom floor behavior stays.
-4. **Edges + SSAO in normal viewing** — un-gate the already-built SAOPass/OutlinePass
+4. **Edges + SSAO in normal viewing** — (2026-12-23: the SAO/Outline passes were removed, `GTAOPass` replaces them in walk mode, INTERNALS §21.67) un-gate the already-built SAOPass/OutlinePass
    behind a capability-gated quality setting (default-off first release; SAO was
    deliberately disabled for blur — re-enable opt-in, without SMAA, verified on
    batched models), and add a "shaded + edges" style. No PBR work.
@@ -252,7 +252,7 @@ makes every cut visible and reversible.
 2. **DQ re-run reconciliation**: clash-style identity (GlobalId × checkId) → new /
    persisting / fixed deltas + trend, reusing the clash reconciliation pattern.
 3. **Severity overrides + threshold UI** (the check engines already accept overrides);
-   lightweight saved check-profiles — explicitly *not* a Solibri ruleset editor.
+   lightweight saved check-profiles (since 2026-12-23: full rule sets, INTERNALS §21.74).
 
 ## Wave 6 — Scale (only after correctness)
 
@@ -299,9 +299,11 @@ rules already deliver the documented >65% reduction) · clearance tests on by de
 (order-of-magnitude count multiplier) · VR/avatar/gamepad walk expansion · PBR /
 realistic-rendering work (near-zero coordination value) · XKT/DTX/Fragments format
 adoption (build-pipeline mismatch; borrow the runtime tricks only) · Pyodide/IfcTester
-port (a conformant pure-JS IDS engine is lighter) · full Solibri ruleset editor · ITO
-quantity takeoff (at most "sum a quantity over selection") · pset editing ·
+port (a conformant pure-JS IDS engine is lighter) · pset editing ·
 bcf-js dependency (Node-flavored, archived) · server-side streaming.
+
+*Changed 2026-12-23 by the owner:* a rule set editor and quantity takeoff were on this list.
+They are why offices keep Solibri, so they are built (INTERNALS §21.74), as an addon.
 
 ## Verification strategy
 

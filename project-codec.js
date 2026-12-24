@@ -28,6 +28,7 @@
       measurements: state.measurements || [],
       selectionSets: state.selectionSets || [],
       searchSets: state.searchSets || [],
+      smartViews: (state.smartViews || []).filter(function(/** @type {any} */ v) { return !v.isPreset; }),
       assignmentRules: state.assignmentRules || [],
       changelog: state.changelog || [],
       comments: state.comments || [],
@@ -36,6 +37,8 @@
       deniedPairs: state.deniedPairs || {},
       // the coordinator's own property rules (Data Quality, §21.62)
       propertyRules: Array.isArray(state.propertyRules) ? state.propertyRules : [],
+      // model check: rule sets, classes, takeoffs, decisions (§21.74)
+      checks: state.checks || {},
       // clash review: facet filters, search, saved views and the overview/list
       // choice — per project (autoOpen is per run and never stored)
       triage: serializeTriage(state),
@@ -109,6 +112,7 @@
     // Property rules are per project: a file without them (older) starts
     // empty instead of keeping the previously open project's rules.
     if (actions.SET_PROPERTY_RULES) dispatch({t:actions.SET_PROPERTY_RULES, v:Array.isArray(data.propertyRules) ? data.propertyRules : []});
+    if (actions.SET_CHECKS) dispatch({t:actions.SET_CHECKS, v:data.checks || {}, replace:true});
     if (data.runHistory || data.lastDeltaSummary) dispatch({
       t:actions.LOAD_PROJECT_STATE,
       data:{runHistory:data.runHistory||[],lastDeltaSummary:data.lastDeltaSummary||null}
@@ -118,6 +122,7 @@
     if (data.measurements) data.measurements.forEach(function(measurement) { dispatch({t:actions.ADD_MEASUREMENT, v:measurement}); });
     if (data.selectionSets) data.selectionSets.forEach(function(selectionSet) { dispatch({t:actions.ADD_SELSET, v:selectionSet}); });
     if (data.searchSets) data.searchSets.forEach(function(searchSet) { dispatch({t:actions.ADD_SEARCHSET, v:searchSet}); });
+    if (actions.ADD_SMART_VIEW) (data.smartViews || []).forEach(function(/** @type {any} */ v) { dispatch({t:actions.ADD_SMART_VIEW, v:v}); });
     if (data.assignmentRules) data.assignmentRules.forEach(function(rule) { dispatch({t:actions.ADD_ASSIGN_RULE, v:rule}); });
     if (data.changelog && data.changelog.length) dispatch({t:actions.MERGE_CHANGELOG, v:data.changelog});
     if (data.comments && data.comments.length && actions.MERGE_COMMENTS) dispatch({t:actions.MERGE_COMMENTS, v:data.comments});

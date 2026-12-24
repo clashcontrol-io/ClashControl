@@ -376,7 +376,7 @@
         _publishGlobals();
         _loading = false;
         _loadTime = Math.round(performance.now() - t0);
-        console.log('%c[WASM Engine] Loaded in ' + _loadTime + 'ms (59 KB)' + (_selfCheckFailed ? ' — narrow-phase self-check FAILED, JS fallback in use' : ''), 'color:#22c55e;font-weight:bold');
+        console.log('%c[WASM Engine] Loaded in ' + _loadTime + 'ms' + (_selfCheckFailed ? ' — narrow-phase self-check FAILED, JS fallback in use' : ''), 'color:#22c55e;font-weight:bold');
         return _wasm;
       });
     }).catch(function(e) {

@@ -536,3 +536,7 @@ this scale.
 4. **Apply ARIA** as described in the Accessibility contract.
 5. **Test both themes** (dark + light) and reduced-motion.
 6. **Update this `DESIGN.md`** when you introduce a new component family.
+
+### Settings window
+
+One fixed size for every section (`.cc-settings-card`), so switching a section never moves or resizes it; only the panel scrolls, and it starts at the top. Rows (`.cc-set-row`) read like a property panel: name and hint left, one control right, selects of equal width.

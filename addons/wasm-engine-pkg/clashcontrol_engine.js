@@ -142,6 +142,31 @@ export class Engine {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
+    /**
+     * Hit, clearance and refinement of one pair in one call: the JS worker's
+     * 17-float record (`refine::narrow`). `None` when an id is unknown.
+     * @param {number} id_a
+     * @param {number} id_b
+     * @param {number} flags
+     * @param {number} seed_sq
+     * @returns {Float64Array | undefined}
+     */
+    narrow(id_a, id_b, flags, seed_sq) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.engine_narrow(retptr, this.__wbg_ptr, id_a, id_b, flags, seed_sq);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            let v1;
+            if (r0 !== 0) {
+                v1 = getArrayF64FromWasm0(r0, r1).slice();
+                wasm.__wbindgen_export2(r0, r1 * 8, 8);
+            }
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
     constructor() {
         const ret = wasm.engine_new();
         this.__wbg_ptr = ret;
@@ -158,6 +183,19 @@ export class Engine {
         const ptr0 = passArrayF32ToWasm0(tris, wasm.__wbindgen_export);
         const len0 = WASM_VECTOR_LEN;
         wasm.engine_register(this.__wbg_ptr, id, ptr0, len0);
+    }
+    /**
+     * The element's boxes, `[engine-frame min xyz, max xyz, world min xyz,
+     * max xyz]`, needed by `narrow`. Returns whether `id` is registered.
+     * @param {number} id
+     * @param {Float64Array} boxes
+     * @returns {boolean}
+     */
+    set_boxes(id, boxes) {
+        const ptr0 = passArrayF64ToWasm0(boxes, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_set_boxes(this.__wbg_ptr, id, ptr0, len0);
+        return ret !== 0;
     }
     /**
      * Total registered triangle floats (for the JS side's memory budget).

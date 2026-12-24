@@ -7,7 +7,7 @@ browser app with no synchronous confirm-dialog host.
 
 ## Why
 
-`smart-bridge-server.js` forwards every one of the 66 tools an LLM can call
+`smart-bridge-server.js` forwards every command an LLM can run
 (`mcp-server.js`, the REST `/call/{tool}` API, and the `/chat` agent loop) to
 the browser via `callBrowser()`. Before this change that path had no policy
 layer: any caller that could reach the bridge could call `delete_model`,
@@ -49,6 +49,11 @@ now call instead of `callBrowser()` directly:
 | `read_only` | Always allowed, always logged | `get_status`, `get_clashes`, `get_data_quality` |
 | `reversible` | Allowed under `confirm`/`auto` mode, logged | `update_clash`, `create_issue`, `set_view`, `create_2d_sheet` |
 | `destructive` | Requires `confirm: true` under `confirm` mode | `delete_model`, `delete_issue`, `delete_sheet`, `batch_update_clashes`, `import_bcf` |
+
+`run_command` takes the tier of the command it runs; its confirmation is
+`confirmed_by_user: true`. A command-palette entry or `use_control` counts as
+reversible here, because the app itself refuses anything that removes data
+(or asks a question) until the user agreed.
 
 A tool not in any list (e.g. one added to the manifest after this file)
 defaults to `destructive` — fail safe. An unnecessary confirmation prompt is

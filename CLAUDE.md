@@ -98,7 +98,7 @@ There are ~400 `window._cc*` names referenced (~320 assigned) in `index.html` �
 ### Things NOT to touch without good reason
 - The htm parser at the top of the script — it's hand-written and tested
 - The IFC loader (web-ifc integration) — complex but working, handles property/material extraction
-- The clash detection engine (AABB broad-phase + BVH tri-tri narrow-phase) — geometrically sensitive code. The Rust/WASM narrow-phase accelerator (`addons/wasm-engine-pkg/`) is guaranteed **bit-identical** to the JS reference (hit/no-hit, every point, depth, min-distance) — enforced by `tests/wasm-parity.test.js` plus a runtime self-check the addon runs before trusting the WASM path (see `addons/wasm-engine.js`). Any future drift between them is a regression, not an accepted approximation.
+- The clash detection engine (AABB broad-phase + BVH tri-tri narrow-phase) — geometrically sensitive code. The Rust/WASM narrow-phase accelerator (`addons/wasm-engine-pkg/`) is guaranteed **bit-identical** to the JS reference (hit/no-hit, every point, depth, min-distance) — enforced by `tests/wasm-parity.test.js` and, for the refinement (contact, nesting, depth; `engine/src/refine.rs`), `tests/refine-parity.test.js`, plus a runtime self-check the addon runs before trusting the WASM path (see `addons/wasm-engine.js`). Any future drift between them is a regression, not an accepted approximation.
 - The render-on-demand system (`_needsRender` / `invalidate`) — breaking this causes either no rendering or constant GPU waste
 
 ### Known quirks
@@ -129,8 +129,9 @@ vercel.json                 — Vercel config: function durations, redirects, a 
 package.json                — Neon Postgres driver for serverless functions
 addons/accessibility.js     — Deterministic building-code geometry checks (door width, thresholds, ramp slope, corridor/turning); thresholds from the active country pack or the user (no built-in numbers)
 addons/align.js             — Point-cloud ↔ IFC manual 3-point rigid alignment (as-built verification)
+addons/checks.js            — Model check engine: rule sets, classes, quantity takeoff, Excel in/out, comparing runs (docs/INTERNALS.md §21.74); its panel is in index.html
 addons/data-quality.js      — Data quality / BIM-basics checks, the generic engine for national data standards declared by country packs, IDS 1.0 engine
-addons/local-engine.js      — Bridge to localhost Python native-speed clash engine (same Möller tri-tri + BVH algorithm as the browser, not solid boolean ops)
+addons/local-engine.js      — ClashControlEngine on this computer (port 19800): install, connect, update; the clash work itself goes through tauri-bridge.js
 addons/openaec-bridge.js    — Bridge to OpenAEC Foundation sibling apps (Phase 1: open-pointcloud-studio over localhost HTTP)
 addons/geoplace.js          — Real-world basemap placement (IfcSite lat/lon + IFC4 map conversion), tiles via /api/tile
 addons/pointcloud.js        — Load LAS/PLY/PCD/XYZ/PTS/PTX point clouds as reference layers
@@ -140,14 +141,14 @@ addons/shared-project.js    — File System Access folder-sync collaboration: pe
 addons/smart-bridge.js      — LLM bridge (MCP / ChatGPT / REST) — executes tool calls from AI assistants
 addons/splat.js             — Gaussian Splat as-built captures as a first-class scene layer (.splat/.ply/.ksplat/.spz)
 addons/tiles.js              — Streams photorealistic 3D Tiles (Google/Cesium/any tileset) as real-world context around a georeferenced model
-addons/tauri-bridge.js      — Desktop (Tauri) only, never fetched in the browser: verifies the native Rust clash commands against the JS reference, then publishes `window._ccNativeNarrow` so the narrow-phase pool layer runs multi-core natively
+addons/tauri-bridge.js      — Connection to the native Rust clash engine (desktop app, or ClashControlEngine via local-engine.js, which loads it): verifies it against the JS reference, then publishes `window._ccNativeNarrow` so the narrow-phase pool layer runs multi-core natively
 addons/training-data.js     — Training data storage, JSONL export, sharing
 addons/visibility.js        — Visibility (sight-line) clash detection — ray-cast against BVH for viewer/target/obstructer rules + regulation presets
 addons/wasm-engine.js       — Rust WASM clash accelerator (mesh_intersect / mesh_min_distance), JS fallback
 locales/                    — Community-contributed UI translation packs (JSON only, no code). loader.js fetches manifest.json + registers packs via _cc_t(); see locales/README.md
 regulations/                — Country packs (JSON only, no code, each requires source citations): building-code thresholds, national data standards, CRS / 3D-tiles presets, name words, classification tables. loader.js registers every pack as data; see regulations/README.md
 api/health.js               — Health check: AI + DB status
-api/nl.js                   — NL proxy: Groq-only (OpenAI tool-calling). Basic tier; clash-solving nudges to the Connector
+api/nl.js                   — NL proxy (Groq), only for clients older than §21.71
 api/training.js             — Training data ingestion (replaces Google Forms)
 api/project.js              — Shared project (project key, no login): append-only change log (`shared_changes`), cursor pull, lazy migration of old rows (INTERNALS §21.56)
 api/title.js                — AI clash title generation (batch, Gemma 4)
@@ -167,7 +168,7 @@ clash-reconciliation-core.js — Non-addon core module: merges new detection res
 clash-triage-core.js        — Non-addon core module: clash review smart filtering — storey normalisation across models, facets with live counts, suggested views, search, saved views (review buckets + severity/extent live in clash-classification-core.js)
 storage-core.js             — Non-addon core module: local storage registry, budget and GC (`ClashControl.storage.*`)
 shared-log-core.js          — Non-addon core module: the shared change log (`window._ccSharedLogCore`, also required by `api/project.js`) — change records, heads / conflicts by the change graph (never by time), delete-vs-edit conflicts (`covers`), resolutions, snapshots + safe cleanup, `.ccproject` and old cloud-row migration; the folder I/O is `addons/shared-project.js`
-shared-session-core.js      — Non-addon core module: the sharing engine BOTH modes use (`window._ccSharedSessionCore`) — local actions → change records (clashes, issues incl. confirm-created ones, notes, viewpoints), records → app state + `_sharedConflict` markers, outbox, active-session registry (`noteAll` / `observeAll` / `resolve`); transports: `addons/shared-project.js` (folder) and the cloud block in `index.html` (`/api/project`)
+shared-session-core.js      — Non-addon core module: the sharing engine BOTH modes use (`window._ccSharedSessionCore`) — local actions → change records (clashes, issues incl. confirm-created ones, notes, viewpoints, model-check sets and decisions), records → app state + `_sharedConflict` markers, outbox, active-session registry (`noteAll` / `observeAll` / `resolve`); transports: `addons/shared-project.js` (folder) and the cloud block in `index.html` (`/api/project`)
 country-pack-core.js        — Non-addon core module: country-pack contract — section validation (shared with scripts/validate-regulation.js), safeRegex, URL allow-list, the country resolver (`resolveCountry`), CRS registry + generic UTM builder
 project-codec.js            — Non-addon core module: project state encode/decode for persistence
 safety-migrations.js        — Non-addon core module: feature-flag gate + migration/self-check plumbing (`window._ccSafetyMigrations`)
@@ -179,6 +180,7 @@ viewer-pick-index.js        — Non-addon core module: scene pick index (`window
 viewer-gizmo-core.js        — Non-addon core module: viewer gizmos (`window._ccViewerGizmo`) — screen-constant handle sizing (`pxScale`, persp + ortho), DESIGN.md token colours with idle/hover/active states (repainted on theme change), handle builders (tab / corner arc / arrow) and the section outline (model box ∩ plane) for the section plane, section box and floor-plan cut arrow
 occlusion-core.js           — Non-addon core module: conservative CPU occlusion buffer + per-device verdict helpers (`occlusionCulling` flag: culls only after the device passes an offscreen culled-vs-unculled pixel check; never runs during detection)
 analytics-consent.js        — Non-addon core module: consent-gated analytics, loaded by every SEO landing page too
+bridge-headless.js           — Runs the app without a window for an AI: invisible Chrome/Edge + one-time file hand-over (`--headless`)
 mcp-server.js                — MCP server (stdio) implementing Model Context Protocol for Claude Desktop/Code — distributed via GitHub Releases, not served from clashcontrol.io
 smart-bridge-server.js      — Standalone Smart Bridge binary source — REST/WS bridge that `addons/smart-bridge.js` connects to; distributed via GitHub Releases
 bridge-audit.js, bridge-governance.js, bridge-security.js, bridge-update.js, bridge-version.json — Smart Bridge binary build/update/governance/access-control tooling (`bridge-security.js`: exact Origin allow-list, loopback Host, PNA, pairing tokens — the same policy the Engine and Revit Connector enforce; browser side: `_ccRuntime.createBridgePairing` in `cc-runtime.js`)
@@ -205,8 +207,9 @@ Each addon is a plain IIFE loaded at runtime by the core via `addons/<name>.js` 
 
 ### What each addon does
 - `accessibility.js` — Deterministic building-code geometry checks (door clear width, threshold height, ramp slope, corridor/turning clearance). No built-in numbers: thresholds come from the active country pack (`engines.accessibility`), else from values the user enters (`_ccSet/GetAccessibilityCustomThresholds`, never overriding a pack), else per call; a check without a threshold does not run. Space-role words from the pack's `naming.spaceRoles`. Exposed via `window._ccRunAccessibilityChecks`.
+- `checks.js` — Model check (`window._ccChecks`): rules a coordinator writes in the app and runs on every version, decisions that survive new GlobalIds, classes, takeoffs. National templates are the `templates` section of a country pack. State: project slice `checks`; every function is an AI command (`_COMMANDS`).
 - `data-quality.js` — All check engines used by the Data Quality panel: general + BIM basics (IFC-neutral), the generic national-standards engine (`_ccDataQualityStandards` / `_ccRunStandard` / `_ccStandardApplicability`; ILS v2 / NL-SfB and RVB are data in `regulations/nl.json`), IDS 1.0. Exposed via `window._ccRunDataQualityChecks` et al.
-- `local-engine.js` — Talks to the localhost `clashcontrol-engine` Python server (port 19800) for native-speed mesh intersection — the *same* Möller tri-tri + BVH algorithm as the browser engine (Numba JIT + multiprocess + scipy KD-tree), not true solid boolean ops; escalating to it buys speed, not more-correct geometry. Transparently falls back to the core AABB+BVH engine when the server isn't running, or when the active ruleset includes a rule field the engine can't honor (see `window._ccLocalEngineCanHandle` and the wire-contract note atop the addon file). Version-agnostic — reads the live engine version from `/status` and the latest release tag from GitHub at runtime; not pinned to a specific engine release.
+- `local-engine.js` — The installable ClashControlEngine (own repo: a Python shell around the `engine/` crate as a C library, port 19800): download, URL-scheme start, pairing, self-update, status. It judges element pairs only; the rules exist once, in `index.html`. An engine whose `/status` `native` number differs from `NATIVE_API` is shown as outdated and not used (the browser does the check). **Never remove this product without asking.** docs/INTERNALS.md §21.72.
 - `geoplace.js` — Places the loaded model on a real-world raster basemap. Reads `IfcSite` RefLatitude/Longitude (and the IFC4 `IfcMapConversion`/`IfcProjectedCRS` georef the core extracts into `spatialHierarchy.mapConversion`), or accepts a manual lat/lon, then stitches map tiles (via the same-origin `/api/tile` proxy) onto a ground plane. The model never moves — the basemap is positioned in IFC space. "Place from CRS" reprojects IfcMapConversion E/N with lazy-loaded proj4 (placement-grade); the CRS registry is the core's WGS84 / Web Mercator + generic UTM zones plus every country pack's `geo.crs`, and the selector defaults to the detected CRS, else the active pack's `geo.defaultCrs`.
 - `pointcloud.js` — Loads LAS/PLY/PCD/XYZ point clouds as reference layers (e.g. survey scans), recentred near origin for precision. Display-only; not fed to the clash engine.
 - `pwa.js` — Service-worker registration, update polling, and the "install as app" prompt. Everything else in the app works without it.
@@ -215,7 +218,7 @@ Each addon is a plain IIFE loaded at runtime by the core via `addons/<name>.js` 
 - `smart-bridge.js` — LLM bridge connecting ClashControl to AI assistants over WebSocket: Claude Desktop/Code via the bundled MCP server, ChatGPT via a REST bridge + OpenAPI Actions, or any function-calling LLM via REST. Receives tool calls from the bridge server (localhost:19802) and executes them through `window._ccDispatch` and friends.
 - `splat.js` — Loads 3D Gaussian Splat as-built captures (.splat/.ply/.ksplat/.spz) as a first-class scene layer alongside IFC and point clouds, via Spark.js on its own r180 ESM canvas synced to the core camera.
 - `tiles.js` — Streams photorealistic 3D Tiles (Google Photorealistic, Cesium ion, or any tileset URL) as real-world context around a georeferenced model via NASA-AMMOS 3DTilesRendererJS. The model never moves; the tileset is placed in ENU/ECEF space around the anchor. Keyless national layers (e.g. PDOK) are the active country pack's `geo.tiles3d` presets.
-- `tauri-bridge.js` — Inert outside the ClashControl desktop app (the core skips fetching it unless `__TAURI_INTERNALS__`/`__TAURI__` exists). In Tauri it self-checks the native commands (`desktop/src-tauri/src/engine_cmds.rs`, the same `engine/` crate built with its `native` rayon feature) against `window._ccJsMeshIntersectRef` and only then publishes `window._ccNativeNarrow`; `_ccNarrowPoolCreate` in `index.html` uses it in place of the Web Worker pool (same pool interface and per-pair records, so output is identical). Any IPC error drops the run's pool and unpublishes it (fallback: main-thread WASM/JS). Status/limits: `docs/TAURI.md` Phase 2.
+- `tauri-bridge.js` — The native clash engine for both hosts: the desktop app (Tauri commands `engine_info` / `narrow`, `desktop/src-tauri/src/engine_cmds.rs`) and ClashControlEngine (`window._ccNativeBridge.attach`, called by local-engine.js). It self-checks whole records against `window._ccJsMeshIntersectRef.records` and only then publishes `window._ccNativeNarrow`; `_ccNarrowPoolCreate` in `index.html` uses it in place of the Web Worker pool. Shapes stay in the engine between runs. Any error takes it out of use (fallback: main-thread WASM/JS). Request layout: `engine/src/native.rs`; test double: `tests/_native-host.js`.
 - `training-data.js` — Pure data layer for clash + NL training data: ring-buffer storage (cap 5000 clash / 2000 NL), JSONL export, share helpers.
 - `wasm-engine.js` — Loads the Rust WASM module for hardware-accelerated clash detection, exposing `window._ccWasmIntersect` / `window._ccWasmMinDist` as drop-in replacements for the JS BVH+Möller engine, plus `window._ccWasmEngine`: a cached-BVH variant (each element's triangles copied + BVH built once, keyed by the identity of its triangle array; only published after its own JS-reference self-check, unpublishes itself on any error). Falls back per pair to the stateless WASM path, then to the built-in JS engine. The browser detection loop can also run the narrow phase in a Web Worker pool (safety flag `detectWorkerPool`, on by default, off via `?ccSafety=-detectWorkerPool`; workers only pre-compute per-pair results that `_processCandidate` consumes in order, so output is identical; any worker failure falls back to the main thread; knobs/last-run stats on `window._ccNarrowPool`). `tests/browser/office-clash-parity.mjs` asserts identical results across JS / stateless WASM / cached Engine / worker-pool paths.
 
@@ -242,7 +245,7 @@ The app is deployed at `www.clashcontrol.io` on Vercel. The backend consists of 
 
 ### API Endpoints
 - `GET /api/health` — Returns `{ ai: bool, db: bool, model: string }`
-- `POST /api/nl` — NL command proxy. Body: `{ command, context, replyContext }`. Returns `{ intent, ...params }`
+- `POST /api/nl` — NL command proxy (only old clients still call it). Body: `{ command, context, replyContext }`. Returns `{ intent, ...params }`
 - `POST /api/training` — Training data. Requires `X-CC-Consent: true` header. Types: `nl_command`, `clash_feedback`, `detection_run`
 - `POST /api/project` — Create shared project. Returns `{ id, name }`
 - `GET /api/project?id=KEY&v=2&after=CURSOR[&limit=n]` — Change records after the cursor: `{ v, project, changes, names, cursor, more }` (without `v`: read-only legacy `issues` view for old clients)
@@ -251,11 +254,12 @@ The app is deployed at `www.clashcontrol.io` on Vercel. The backend consists of 
 - `POST /api/triage` — AI clash triage for a cluster. Body: cluster context packet. Returns `{ title, severity, explanation, resolution_options[] }`
 - `GET /api/tile?z=&x=&y=` — Map-tile proxy for the geoplace basemap (MapTiler satellite when `MAPTILER_KEY` is set, else OpenStreetMap)
 
-### NL Command Flow (tiered AI)
-**Basic = Groq (server-side); more = your own LLM via the one-click Connector.**
-1. Client sends command to `/api/nl` → **Groq** (OpenAI-compatible `tool_calls` over the tool declarations). Default `llama-3.3-70b-versatile` (`GROQ_MODEL` overridable). Returns structured `{ intent, _model, _fallback, ...params }` — no fragile JSON parsing. Gemma was dropped (unreliable free-tier quota).
-2. The built-in assistant is intentionally **basic**. When a command asks to *resolve/fix a clash* (resolution verb + clash noun), the client routes to the user's **own LLM via the Smart Bridge Connector** (`http://127.0.0.1:19803/chat`) when connected, otherwise shows a one-click-connect **nudge** — the bring-your-own-LLM / future paid tier.
-3. If Groq is over quota/down, the client uses the connected own-LLM (if any), then falls back to built-in offline regex commands. The over-quota message points to the one-click Connector.
+### AI: the user's own, over MCP (docs/INTERNALS.md §21.71)
+ClashControl has no built-in assistant. The user connects their own AI (Claude, ChatGPT, a local model) through the Smart Bridge; the "Connect AI" button and the AI panel (`AiConnect`, `NLCommandPanel`) start that.
+- **Every function is a command.** An AI gets two entries, `list_commands` and `run_command`. The registry is `_COMMANDS` in `addons/smart-bridge.js` plus the command palette (`_ccBuildCommands`). Never add a separate MCP tool; a new palette command or button is reachable at once.
+- A command with arguments = `handlers.<name>` + an entry in `_COMMANDS` + a tier in `bridge-governance.js` (`tests/ai-tools.test.js`). It must dispatch actions the reducer knows.
+- `mcp-server.js --mcp --headless` runs the app without a window (`bridge-headless.js`).
+- The fixed offline commands (regex parser, `processNLCommand`) still work from the palette. `/api/nl` stays only for old clients.
 
 ### Shared Issues
 - No login required. Uses shareable project keys (e.g., `MEP-abc123`) — anyone with the key or share link has full read **and edit** access; there's no read-only sharing or per-person permissions (the UI now says this explicitly, see the Quick Share panel copy)

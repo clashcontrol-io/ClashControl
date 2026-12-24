@@ -38,7 +38,7 @@
       throw new Error('Clash reconciliation requires identity and denied-clash dependencies');
     }
 
-    newClashes = newClashes.filter(function(c){ return !isDenied(c); });
+    newClashes = newClashes.filter(function(c){ return !isDenied(c) && !(isDenied.moved && isDenied.moved(c, options.known)); });
     if (!prevClashes || prevClashes.length === 0) {
       var now0 = options.now != null ? options.now : Date.now();
       var firstRun = newClashes.map(function(c, i) {
@@ -66,6 +66,21 @@
       var pair = clashPair(c);
       newPairCount[pair] = (newPairCount[pair] || 0) + 1;
     });
+
+    // Two types and a point in centimetres (cut off the millimetre grid).
+    /** @param {any} c */
+    function byPlace(c) {
+      return typePair(c) + '@' + modelPair(c) + '@' + (c.point || []).map(function(/** @type {number} */ v) { return Math.floor(v * 100 + .33); }).join(',');
+    }
+    /** @type {any} */ var _prevAt = null, newAt = {};
+    // previous clashes whose elements are gone, by place (built when first needed)
+    function prevAt() {
+      if (_prevAt) return _prevAt;
+      _prevAt = {};
+      prevClashes.forEach(function(/** @type {any} */ p) { if (p.point && !clashPair(p).split('|').every(options.known) && _inCoverage(options, p)) (_prevAt[byPlace(p)] = _prevAt[byPlace(p)] || []).push(p); });
+      newClashes.forEach(function(/** @type {any} */ n) { if (!prevByPair[clashPair(n)]) newAt[byPlace(n)] = (newAt[byPlace(n)] || 0) + 1; });
+      return _prevAt;
+    }
 
     var newKeys = {};
     var consumedPrevIds = {};
@@ -100,6 +115,16 @@
           prev = onlyPrev;
           newKeys[identityKey(onlyPrev)] = true;
           consumedPrevIds[onlyPrev.id] = true;
+        }
+      }
+      // An export with all new GlobalIds: neither pair is known on the other
+      // side, and exactly one clash of these two types was at this very point.
+      if (!prev && options.known && !prevByPair[pair]) {
+        var at = byPlace(c), was = c.point && prevAt()[at];
+        if (was && was.length === 1 && newAt[at] === 1 && renamed(clashPair(was[0]), pair, options.known) && !consumedPrevIds[was[0].id]) {
+          prev = was[0];
+          newKeys[identityKey(prev)] = true;
+          consumedPrevIds[prev.id] = true;
         }
       }
       if (prev) {
@@ -352,6 +377,7 @@
   /** @param {any} memory @param {(c:any)=>string} clashPair @returns {(c:any)=>boolean} */
   function makeDeniedMatcher(memory, clashPair) {
     var byPair = Object.create(null), any = false;
+    /** @type {any} */ var byTypes = null;
     Object.keys(memory || {}).forEach(function(k) {
       var e = memory[k];
       if (!e || !e.pair) return;
@@ -359,19 +385,48 @@
       any = true;
     });
     var r2 = DENIED_RADIUS_MM * DENIED_RADIUS_MM;
-    return function(c) {
+    /** @param {any} c */
+    function denied(c) {
       if (!any || !c) return false;
       var list = byPair[clashPair(c)];
       if (!list) return false;
       for (var i = 0; i < list.length; i++) if (_dist2Mm(c.point, list[i].point) <= r2) return true;
       return false;
+    }
+    // The same denied clash after an export with new GlobalIds: the same two
+    // types meet within 5 mm, between the same models, and the elements it was
+    // about are gone (see renamed).
+    /** @param {any} c @param {any} known */
+    denied.moved = function(c, known) {
+      if (!any || !known || !c || !c.point || !c.elemAType || byPair[clashPair(c)]) return false;
+      if (!byTypes) {
+        byTypes = Object.create(null);
+        Object.keys(memory).forEach(function(k) { var e = memory[k]; if (e && e.types) (byTypes[e.types] = byTypes[e.types] || []).push(e); });
+      }
+      return (byTypes[typePair(c)] || []).some(function(/** @type {any} */ e) { return e.models === modelPair(c) && renamed(e.pair, clashPair(c), known) && _dist2Mm(c.point, e.point) <= 25; });
     };
+    return denied;
   }
+  // Can pair `was` be pair `is` under new GlobalIds? Only when every element that
+  // differs is no longer in the loaded models: an element that still exists is
+  // another one (a wall of the architect and one of the engineer at one place).
+  /** @param {string} was @param {string} is @param {(id:string)=>boolean} known */
+  function renamed(was, is, known) {
+    var now = is.split('|'), old = was.split('|').filter(function(id) { return now.indexOf(id) < 0; });
+    return old.length > 0 && !old.some(known);
+  }
+  /** @param {any} c */
+  function modelPair(c) { return [c.modelAId || '', c.modelBId || ''].sort().join('|'); }
+  /** @param {any} c */
+  function typePair(c) { return [c.elemAType || '', c.elemBType || ''].sort().join('|'); }
   /** @param {any} c @param {any} deps */
   function deniedEntryFor(c, deps) {
     var p = c.point || [0, 0, 0];
-    return { pair: deps.computeClashPair(c), point: [p[0], p[1], p[2]], ts: c.deniedAt || deps.now || Date.now(),
+    /** @type {any} */
+    var e = { pair: deps.computeClashPair(c), point: [p[0], p[1], p[2]], ts: c.deniedAt || deps.now || Date.now(),
       reason: c.deniedReason || '', by: c.deniedBy || '' };
+    if (c.elemAType) { e.types = typePair(c); e.models = modelPair(c); }
+    return e;
   }
   // Keeps the memory in step with a clash-list change made by an action
   // (deny, reopen, undo, a teammate's record): compares `before` and `after`

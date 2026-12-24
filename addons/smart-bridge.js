@@ -1184,7 +1184,7 @@
     return 'View change not available.';
   };
 
-  handlers.set_render_style = function(p) { _dispatch({ t: 'RENDER_STYLE', v: p.style || 'shaded' }); return 'Render style: ' + p.style; };
+  handlers.set_render_style = function(p) { var v = p.style || 'shaded'; _dispatch({ t: 'UPD_PREFS', u: { renderStyle: v } }); return 'Render style: ' + v + '.'; };
   handlers.set_section = function(p) {
     if (p.axis === 'none' || !p.axis) { _dispatch({ t: 'SECTION', axis: null }); return 'Section cleared.'; }
     var pos = null;
@@ -1204,9 +1204,19 @@
     _dispatch(act);
     return 'Section cut: ' + p.axis.toUpperCase() + (pos != null ? ' at ' + Number(p.position).toFixed(2) : '') + '.';
   };
-  handlers.color_by = function(p) { var v = p.by === 'none' ? null : 'by' + p.by.charAt(0).toUpperCase() + p.by.slice(1); _dispatch({ t: 'COLOR_BY_CLASS', v: v }); return p.by === 'none' ? 'Colors reset.' : 'Colored by ' + p.by + '.'; };
-  handlers.set_theme = function(p) { document.documentElement.setAttribute('data-theme', p.theme); try { localStorage.setItem('cc_theme', p.theme); } catch (e) {} return p.theme.charAt(0).toUpperCase() + p.theme.slice(1) + ' theme.'; };
-  handlers.set_visibility = function(p) { if (p.option === 'grid') _dispatch({ t: 'TOGGLE_GRID', v: p.visible }); else if (p.option === 'axes') _dispatch({ t: 'TOGGLE_AXES', v: p.visible }); else if (p.option === 'markers') _dispatch({ t: 'TOGGLE_MARKERS', v: p.visible }); return (p.visible ? 'Showing' : 'Hiding') + ' ' + p.option + '.'; };
+  handlers.color_by = function(p) {
+    var v = p.by === 'none' ? null : 'by' + p.by.charAt(0).toUpperCase() + p.by.slice(1);
+    if (v && ['byDiscipline', 'byType', 'byStorey', 'byMaterial'].indexOf(v) < 0) return 'Cannot color by "' + p.by + '". Use discipline, type, storey, material or none.';
+    if (_getState().colorByClass !== v) _dispatch({ t: 'COLOR_BY_CLASS', v: v }); // the action toggles
+    return v ? 'Colored by ' + p.by + '.' : 'Colors reset.';
+  };
+  handlers.set_theme = function(p) { _dispatch({ t: 'UPD_PREFS', u: { theme: p.theme === 'dark' ? 'dark' : 'light' } }); return 'Theme: ' + p.theme + '.'; };
+  handlers.set_visibility = function(p) {
+    var key = { grid: 'showGrid', axes: 'showAxes', markers: 'showMarkers' }[p.option], u = {};
+    if (!key) return 'Unknown option "' + p.option + '". Use grid, axes or markers.';
+    u[key] = !!p.visible; _dispatch({ t: 'UPD_PREFS', u: u });
+    return (p.visible ? 'Showing ' : 'Hiding ') + p.option + '.';
+  };
   handlers.restore_visibility = function() { if (window._unghostAll) window._unghostAll(); return 'All elements restored.'; };
 
   handlers.isolate_elements = function(p) {
@@ -1268,12 +1278,22 @@
 
     return 'Unknown mode: ' + mode + '. Use ghost, hide, show_all, or reset.';
   };
-  handlers.fly_to_clash = function(p) { var s = _getState(); var cl = s.clashes || []; if (p.clashIndex < 0 || p.clashIndex >= cl.length) return 'Invalid clash index.'; _dispatch({ t: 'SELECT_CLASH', id: cl[p.clashIndex].id }); return 'Flying to clash ' + (p.clashIndex + 1) + '.'; };
+  handlers.fly_to_clash = function(p) {
+    var c = (_getState().clashes || [])[p.clashIndex];
+    if (!c) return 'Invalid clash index.';
+    window.ClashControl.review.open(c.id);
+    return 'Flying to clash ' + (p.clashIndex + 1) + '.';
+  };
   handlers.navigate_tab = function(p) { _dispatch({ t: 'TAB', v: p.tab }); return 'Switched to ' + p.tab + ' tab.'; };
   handlers.filter_clashes = function(p) { var u = {}; if (p.status) u.status = p.status; if (p.priority) u.priority = p.priority; _dispatch({ t: 'UPD_FILTERS', u: u }); return 'Filters updated.'; };
-  handlers.sort_clashes = function(p) { _dispatch({ t: 'CLASH_SORT', v: p.sortBy }); return 'Sorted by ' + p.sortBy + '.'; };
+  handlers.sort_clashes = function(p) {
+    var by = String(p.sortBy || 'none').toLowerCase();
+    var v = { severity: 'severity_desc', priority: 'priority_desc', distance: 'distance_asc', gap: 'distance_asc', storey: 'storey_asc', name: 'name_asc', date: 'date_desc' }[by] || by;
+    if (!/^(none|spatial|(severity|distance|storey|name|date)_(asc|desc)|priority_desc)$/.test(v)) return 'Cannot sort by "' + p.sortBy + '". Use severity, priority, distance, storey, name, date, spatial or none (with _asc / _desc for the direction).';
+    _dispatch({ t: 'CLASH_SORT_BY', v: v }); return 'Sorted by ' + v + '.';
+  };
   handlers.group_clashes = function(p) { _dispatch({ t: 'CLASH_GROUP_BY', v: p.groupBy === 'none' ? [] : [p.groupBy] }); return 'Grouped by ' + p.groupBy + '.'; };
-  handlers.export_bcf = function(p) { var s = _getState(); var items = s.issues && s.issues.length ? s.issues : (s.clashes || []); if (!items.length) return 'Nothing to export.'; if (window._ccExportBCF) { window._ccExportBCF(items, p.version || '2.1'); return 'Exported ' + items.length + ' items as BCF.'; } return 'BCF export not available.'; };
+  handlers.export_bcf = function(p) { var s = _getState(); var items = s.issues && s.issues.length ? s.issues : (s.clashes || []); if (!items.length) return 'Nothing to export.'; if (window._ccExportBCF) { return Promise.resolve(window._ccExportBCF(items, p.version || '2.1')).then(function() { return 'Exported ' + items.length + ' items as BCF.'; }); } return 'BCF export not available.'; };
   handlers.import_bcf = function(p) {
     if (!window._ccImportBCF) return 'BCF import not available.';
     // Two modes: an agent with the file passes base64 BCF content (parsed
@@ -1287,8 +1307,13 @@
     window._ccImportBCF();
     return 'Opened the BCF import dialog in ClashControl — choose a .bcf/.bcfzip file to import its topics as issues. (To import without a dialog, pass the file as base64.)';
   };
-  handlers.create_project = function(p) { _dispatch({ t: 'CREATE_PROJECT', name: p.name }); return 'Project "' + p.name + '" created.'; };
-  handlers.switch_project = function(p) { var s = _getState(); var projects = s.projectList || []; var match = projects.find(function(pr) { return (pr.name || '').toLowerCase().indexOf(p.name.toLowerCase()) >= 0; }); if (match) { _dispatch({ t: 'SET_PROJECT', id: match.id }); return 'Switched to "' + match.name + '".'; } return 'Project "' + p.name + '" not found.'; };
+  handlers.create_project = function(p) { return window.ClashControl.projects.create(p.name) ? 'Project "' + p.name + '" created and opened.' : 'Could not create the project.'; };
+  handlers.switch_project = function(p) {
+    var match = window.ClashControl.projects.list().find(function(pr) { return (pr.name || '').toLowerCase().indexOf(String(p.name || '').toLowerCase()) >= 0; });
+    if (!match) return 'Project "' + p.name + '" not found.';
+    window.ClashControl.projects.switchTo(match.id); // saves this project, restores the other
+    return 'Switched to "' + match.name + '".';
+  };
   handlers.measure = function(p) {
     if (p.mode === 'stop') { _dispatch({ t: 'MEASURE_MODE', v: null }); return 'Measurement stopped.'; }
     if (p.mode === 'clear') { _dispatch({ t: 'CLEAR_MEASUREMENTS' }); return 'Measurements cleared.'; }
@@ -1299,16 +1324,60 @@
     if (mode === 'clearance') window._ccClearancePickA = null;
     return 'Measurement mode: ' + mode + '.';
   };
+  // ── Model check: rule sets, classes, takeoffs (addons/checks.js) ──
+  function _checks(kind) { return (_getState().checks || {})[kind] || []; }
+  function _byName(list, x) { var n = String(x || '').toLowerCase(); return list.find(function(q) { return q.id === x || String(q.name).toLowerCase() === n; }); }
+  handlers.get_model_checks = function() {
+    var st = window._ccModelCheck.starters(), short = function(l) { return l.map(function(x) { return { id: x.id, name: x.name, pack: x.pack }; }); };
+    return { sets: _checks('sets'), classes: _checks('classes'), takeoffs: _checks('takeoffs'), ready_made: { sets: short(st.sets), classes: short(st.classes), takeoffs: short(st.takeoffs) } };
+  };
+  handlers.save_model_check = function(p) {
+    var x = p.item, k = p.kind, C = window._ccChecks;
+    if (typeof x === 'string') x = _byName(window._ccModelCheck.starters()[k] || [], x) || JSON.parse(x);
+    if (!x || !x.name || !Array.isArray(x[{ sets: 'rules', classes: 'rows', takeoffs: 'cols' }[k]])) return 'Not saved: ' + k + ' needs a name and ' + ({ sets: 'rules', classes: 'rows', takeoffs: 'cols' }[k]) + ' (see get_model_checks), or the id of a ready-made one.';
+    x = JSON.parse(JSON.stringify(x)); delete x.pack; delete x.source; x.id = x.id || 'ai-' + Date.now().toString(36);
+    var bad = (x.rules || []).map(function(r, i) { r.id = r.id || 'r' + (i + 1); r.name = r.name || r.kind; var e = C.problem(r); return e && (r.name + ': ' + e); }).filter(Boolean);
+    if (bad.length) return 'Not saved. Rules that cannot run: ' + bad.join('; ') + '. Kinds: ' + C.kinds.join(', ') + '.';
+    var v = {}, had = _checks(k).some(function(q) { return q.id === x.id; });
+    v[k] = _checks(k).filter(function(q) { return q.id !== x.id; }).concat([x]);
+    _dispatch({ t: 'SET_CHECKS', v: v });
+    return { saved: x.id, name: x.name, replaced: had };
+  };
+  handlers.run_model_check = function(p) {
+    var M = window._ccModelCheck, st = _getState(), set = p.set ? _byName(_checks('sets'), p.set) : _byName(_checks('sets'), (st.checks || {}).active) || _checks('sets')[0];
+    if (!set && p.set) { var r = _byName(M.starters().sets, p.set); if (r) { handlers.save_model_check({ kind: 'sets', item: r }); return _wait(100).then(function() { return handlers.run_model_check(p); }); } }
+    if (!set) return 'No such rule set. Use get_model_checks to see them.';
+    if (!M.models(st).length) return 'No models loaded.';
+    _dispatch({ t: 'SET_CHECKS', v: { active: set.id } });
+    return Promise.resolve(p.rerun === false && st.checkRun && st.checkRun.set === set.id ? st.checkRun : M.run(st, _dispatch, set.id)).then(function() { return _wait(100); }).then(function() {
+      var s = _getState(), run = s.checkRun, view = M.view(s), rules = {}, want = p.status || 'open', list;
+      set.rules.forEach(function(r) { rules[r.id] = r; });
+      list = run.results.filter(function(x) { var q = view.status.get(x); return (!p.rule || x.r === p.rule) && (want === 'all' || (want === 'new' ? run.fresh[x.k] : want === 'open' ? q === 'open' || q === 'changed' : want === (q === 'ok' ? 'accepted' : q))); });
+      return { set: set.name, counts: view.n, solved_since_last: run.solved, rules: set.rules.map(function(r) { return Object.assign({ id: r.id, name: r.name, off: r.off }, run.rules[r.id]); }), matching: list.length,
+        results: list.slice(p.offset || 0, (p.offset || 0) + (p.limit || 50)).map(function(x) { return { key: x.k, rule: x.r, severity: x.sev, status: view.status.get(x), element: x.name, type: x.type, storey: x.storey, model: x.model, text: M.text(s, x, rules[x.r]), globalIds: x.g }; }) };
+    });
+  };
+  handlers.decide_model_check = function(p) {
+    var st = _getState(), keys = new Set(p.keys || []), l = ((st.checkRun || {}).results || []).filter(function(r) { return keys.has(r.k); });
+    if (!l.length) return 'None of these keys is in the last run. Call run_model_check first.';
+    window._ccModelCheck.decide(st, l, { accept: 'ok', fix: 'fix', open: null }[p.decision], p.note);
+    return l.length + ' result(s) set to ' + p.decision + '.';
+  };
+  handlers.add_slides = function(p) {
+    var st = _getState(), M = window._ccModelCheck, run = st.checkRun || {}, keys = new Set(p.keys || []), l = (run.results || []).filter(function(r) { return keys.has(r.k); });
+    if (document.hidden) return 'The ClashControl tab is in the background, where nothing is drawn. Ask the user to bring it to the front.';
+    if (!keys.size) { var v = M.slideOfView(p.title || 'Slide ' + (M.slides(st).length + 1), p.text || ''); if (!v) return 'No model on screen.'; _dispatch({ t: 'ADD_VIEWPOINT', v: v }); return 'Slide added: the view as it is now.'; }
+    if (!l.length) return 'None of these keys is in the last run. Call run_model_check first.';
+    var set = _byName(_checks('sets'), run.set), n = 0;
+    return set.rules.reduce(function(wait, r) { var of = l.filter(function(x) { return x.r === r.id; }); return of.length ? wait.then(function() { return M.toSlides(st, of, r); }).then(function(k) { n += k; }) : wait; }, Promise.resolve()).then(function() { return n + ' slide(s) added.'; });
+  };
   handlers.takeoff = function(p) {
-    var f = (p && p.filter) || '';
-    if (!f || !window._ccComputeTakeoff) return 'Provide an IFC type filter.';
-    window._ccComputeTakeoff(f);
-    var r = window._ccLastTakeoff;
-    if (!r) return 'Takeoff failed.';
-    return 'Takeoff "' + f + '": ' + r.count + ' element' + (r.count===1?'':'s') +
-           (r.totalLength!=null ? ', length ' + r.totalLength.toFixed(2) + ' m' : '') +
-           (r.totalArea!=null   ? ', area '   + r.totalArea.toFixed(2)   + ' m²' : '') +
-           (r.totalVolume!=null ? ', volume ' + r.totalVolume.toFixed(2) + ' m³' : '') + '.';
+    var M = window._ccModelCheck, st = _getState(), def = p.name && _byName(_checks('takeoffs').concat(M.starters().takeoffs), p.name);
+    if (!def && !p.filter) return 'Provide an IFC type (filter) or the name of a takeoff.';
+    if (!def) def = { on: [{ mode: 'add', type: '*' + p.filter + '*' }], cols: (p.columns || ['@typeName', '#count', '#length', '#area', '#volume']).map(function(k) { return { key: k, how: k === '#count' ? 'count' : k.charAt(0) === '#' ? 'sum' : 'group' }; }) };
+    var env = M.env(st); env.classes = env.classes.concat(M.starters().classes.filter(function(c) { return !env.classes.some(function(q) { return q.id === c.id; }); }));
+    var t = window._ccChecks.takeoff(M.models(st), def, env);
+    return { elements: t.count, measured_from_shape: t.measured, columns: t.cols.map(function(c) { return M.column(st, c); }), lines: t.rows.length, rows: t.rows.slice(0, p.limit || 100).map(function(r) { return r.vals; }), totals: t.totals, without_a_value_so_not_in_the_total: t.missing };
   };
   handlers.set_measure_units = function(p) {
     var v = (p && p.units) || 'auto';
@@ -1787,12 +1856,252 @@
     return 'Zoom not available.';
   };
 
+  // ── The whole app ───────────────────────────────────────────────
+  // Everything a person can do, through one registry of commands (the list
+  // below + the command palette), every visible button and field, the mouse
+  // and keys in the 3D view, and the app state. A new palette command or
+  // button is reachable the day it ships. docs/INTERNALS.md §21.71
+
+  var _RISKY = /\b(delete|remove|clear|reset|discard|erase|wipe|disconnect|leave)\b/i;
+  function _isRisky(label) {
+    var low = String(label).toLowerCase();
+    return _RISKY.test(label) || [_i18n('common.delete', 'Delete'), _i18n('common.remove', 'Remove'), _i18n('common.clear', 'Clear')]
+      .some(function(w) { return low.indexOf(w.toLowerCase()) >= 0; });
+  }
+  function _askFirst(what) {
+    return { done: false, needsUser: what, next: 'Ask the user. If they agree, repeat the call with confirmed_by_user: true.' };
+  }
+  // Runs fn with the browser's own dialogs answered instead of shown (they
+  // would freeze the page): a question gets "no" unless the user agreed.
+  function _quiet(p, fn) {
+    var own = { alert: window.alert, confirm: window.confirm, prompt: window.prompt }, said = [], asked = null, value;
+    window.alert = function(m) { said.push(String(m)); };
+    window.confirm = function(m) { if (!p.confirmed_by_user) asked = String(m); return !!p.confirmed_by_user; };
+    window.prompt = function(m, def) { if (p.answer == null) asked = String(m) + ' (pass it as answer)'; return p.answer == null ? null : String(p.answer || def || ''); };
+    try { value = fn(); } finally { window.alert = own.alert; window.confirm = own.confirm; window.prompt = own.prompt; }
+    return { value: value, said: said, asked: asked };
+  }
+  function _act(label, p, fn) {
+    if (!p.confirmed_by_user && _isRisky(label)) return _askFirst('"' + label + '" may remove something.');
+    var ran = _quiet(p, fn), said = ran.said;
+    if (ran.asked) return _askFirst(ran.asked);
+    return new Promise(function(res) {
+      setTimeout(function() {
+        var dlg = Array.prototype.slice.call(document.querySelectorAll('[role="dialog"]')).pop(), out = { done: true, label: label, tab: _getState().tab || null };
+        if (said.length) out.messages = said;
+        if (dlg) out.openDialog = _text(dlg, 120);
+        res(out);
+      }, 300);
+    });
+  }
+
+  function _commands() {
+    return _COMMANDS.map(function(c) { return { command: c.name, description: c.description, args: c.params }; })
+      .concat(window.ClashControl.commands.list().map(function(c) { return { command: c.label, description: c.group }; }));
+  }
+  handlers.list_commands = function(p) {
+    var words = String(p.query || '').toLowerCase().split(/[^\w]+/).filter(Boolean), all = _commands();
+    if (!words.length) return { commands: all.map(function(c) { return c.command + ' — ' + c.description.split(/[.:] /)[0].slice(0, 90); }) };
+    all.forEach(function(c) {
+      var name = c.command.toLowerCase(), text = c.description.toLowerCase();
+      c.hits = words.reduce(function(n, w) { return n + (name.indexOf(w) >= 0 ? 3 : 0) + (text.indexOf(w) >= 0 ? 1 : 0); }, 0);
+    });
+    return { commands: all.filter(function(c) { return c.hits; }).sort(function(a, b) { return b.hits - a.hits; }).slice(0, 15)
+      .map(function(c) { return { command: c.command, description: c.description, args: c.args && _buildSchema(c.args) }; }) };
+  };
+  var _DESTRUCTIVE = /^(delete_|import_bcf$|batch_update_clashes$)/;
+  handlers.run_command = function(p) {
+    var name = String(p.command || ''), args = p.args || {}, own = _COMMANDS.find(function(c) { return c.name === name; });
+    if (typeof args === 'string') args = JSON.parse(args);
+    if (own) {
+      var missing = Object.keys(own.params || {}).filter(function(k) { return !own.params[k].opt && args[k] == null && !Array.isArray(args.items); });
+      if (missing.length) return { done: false, error: 'Missing: ' + missing.join(', '), args: _buildSchema(own.params) };
+      if (_DESTRUCTIVE.test(name) && !p.confirmed_by_user) return _askFirst(name + ' ' + JSON.stringify(args).slice(0, 200));
+      var ran = _quiet(p, function() { return handlers[name](Object.assign({ answer: p.answer, confirmed_by_user: p.confirmed_by_user }, args)); });
+      return ran.asked ? { result: ran.value, askedAndAnsweredNo: ran.asked, next: 'If the user wants yes, repeat the call with confirmed_by_user: true.' } : ran.value;
+    }
+    var hit = window.ClashControl.commands.list().find(function(c) { return c.label.toLowerCase() === name.toLowerCase(); });
+    if (!hit) return Object.assign({ done: false, error: 'No command "' + name + '".' }, handlers.list_commands({ query: name || 'open' }));
+    return _act(hit.label, p, function() { window.ClashControl.commands.run(hit.label); });
+  };
+
+  // The view itself: real mouse and key events, so selecting, measuring,
+  // orbiting and walking work exactly as they do by hand.
+  function _wait(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
+  function _viewNow() {
+    var s = _getState(), el = window._ccSelectedEl, cam = window._ccViewport.getCamera(), ms = s.measurements || [], last = ms[ms.length - 1];
+    return { selected: el ? { expressId: el.expressId, name: (el.props || {}).name, type: (el.props || {}).ifcType } : null, walking: !!s.walkMode, measuring: s.measureMode || null,
+      lastMeasurement: last ? { type: last.type, label: last.label, distance: last.dist } : null, camera: cam && { position: cam.position, target: cam.target } };
+  }
+  handlers.mouse_in_view = function(p) {
+    var cv = document.querySelector('canvas[role="application"]'), at = p.point ? window._ccViewport.project(p.point) : [p.x == null ? 0.5 : p.x, p.y == null ? 0.5 : p.y];
+    if (!cv) return 'The 3D view is not open.';
+    if (!at || at[0] < 0 || at[0] > 1 || at[1] < 0 || at[1] > 1) return 'That point is not in view. Move the camera first (set_camera or zoom_to_bounds).';
+    var b = cv.getBoundingClientRect(), x = b.left + at[0] * b.width, y = b.top + at[1] * b.height, dx = p.dx || 0, dy = p.dy || 0;
+    var btn = { middle: 1, right: 2 }[p.button] || 0, n = dx || dy ? 8 : 0;
+    function fire(type, i, mx, my) {
+      cv.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: btn, buttons: /up|click/.test(type) ? 0 : [1, 4, 2][btn],
+        clientX: x + dx * i, clientY: y + dy * i, movementX: mx || 0, movementY: my || 0 }));
+    }
+    cv.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, view: window, clientX: x, clientY: y }));
+    return _wait(60).then(function() {
+      fire('mousedown', 0);
+      var step = Promise.resolve();
+      for (var i = 1; i <= n; i++) (function(i) { step = step.then(function() { fire('mousemove', i / n, dx / n, dy / n); return _wait(16); }); })(i);
+      return step;
+    }).then(function() {
+      fire('mouseup', 1);
+      if (!n) { fire('click', 1); if (p.double) fire('dblclick', 1); }
+      return _wait(250);
+    }).then(_viewNow);
+  };
+  // A picture of the 3D view, for an AI that can see (1280 px wide at most).
+  handlers.look = function() {
+    return new Promise(function(res, rej) {
+      window._ccPendingScreenshot = function(url) {
+        var img = new Image();
+        img.onload = function() {
+          var c = document.createElement('canvas'), k = Math.min(1, 1280 / img.width);
+          c.width = img.width * k; c.height = img.height * k;
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          res({ image: c.toDataURL('image/jpeg', 0.8).split(',')[1], mimeType: 'image/jpeg' });
+        };
+        img.onerror = function() { rej(new Error('No picture.')); };
+        img.src = url;
+      };
+      window.ClashControl.invalidate(2);
+    });
+  };
+  // {path} is turned into a one-time {url, name} by the bridge (bridge-headless.js).
+  handlers.open_model = function(p) {
+    if (!p.url) return 'Opening a file by path needs the Smart Bridge.';
+    var before = _getState().models || [], end = Date.now() + 20000;
+    return _sbFetch(p.url.replace(/^https?:\/\/[^/]+/, '')).then(function(r) {
+      if (!r.ok) throw new Error('The bridge could not read the file (' + r.status + ').');
+      return r.blob();
+    }).then(function(b) {
+      if (/\.bcf(zip)?$/i.test(p.name)) return b.arrayBuffer().then(function(buf) { window._ccImportBCF({ buffer: buf }); return { opened: p.name }; });
+      var file = new File([b], p.name);
+      window.ClashControl.loadFiles([file]);
+      return (function poll() {
+        var now = _getState().models || [], m = now.find(function(x) { return before.indexOf(x) < 0; });
+        if (m && !window._ccModelLoading) return { opened: m.name, elements: (m.elements || []).length };
+        return Date.now() > end ? { opening: p.name, next: 'Still loading. Run get_status until the model is listed; list_controls shows a question if the app asks one.' } : _wait(250).then(poll);
+      })();
+    });
+  };
+  handlers.press_key = function(p) {
+    if (/^(Delete|Backspace)$/.test(p.code)) return 'Use a command to remove something, not a key.';
+    var key = /^Key[A-Z]$/.test(p.code) ? p.code.slice(3).toLowerCase() : /^Digit\d$/.test(p.code) ? p.code.slice(5) : p.code === 'Space' ? ' ' : p.code;
+    function fire(type) { document.body.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, code: p.code, key: key, shiftKey: !!p.shift, ctrlKey: !!p.ctrl })); }
+    fire('keydown');
+    return _wait(Math.min(Math.max(p.ms || 50, 30), 10000)).then(function() { fire('keyup'); return _wait(150); }).then(_viewNow);
+  };
+
+  function _text(el, max) { return String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, max || 80); }
+  function _reactProps(el) { for (var k in el) if (k.indexOf('__reactProps') === 0) return el[k]; return null; }
+  function _ctlLabel(el) {
+    var t = el.getAttribute('aria-label') || (el.labels && el.labels[0] && _text(el.labels[0])) || el.getAttribute('title');
+    if (!t && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) t = _text(el, 200);
+    for (var n = el, i = 0; !t && n && i < 3; n = n.parentElement, i++) if (n.previousElementSibling) t = _text(n.previousElementSibling);
+    return t || el.getAttribute('placeholder') || '';
+  }
+  var _ctlIds = new WeakMap(), _ctlNext = 1, _ctl = {};
+  function _scanControls() {
+    _ctl = {};
+    var out = [];
+    document.body.querySelectorAll('*').forEach(function(el) {
+      var tag = el.tagName, native = /^(BUTTON|INPUT|SELECT|TEXTAREA)$/.test(tag), type = String(el.type || '').toLowerCase();
+      if (!native && !(_reactProps(el) || {}).onClick) return;
+      if (tag === 'INPUT' && (type === 'file' || type === 'hidden')) return; // a page may not pick files
+      var b = el.getBoundingClientRect();
+      if (!b.width || !b.height || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) return;
+      if (!native && (el.querySelector('button,input,select,textarea') || _text(el, 200).length > 160)) return; // cards, backdrops
+      var label = _ctlLabel(el);
+      if (!label) return;
+      var id = _ctlIds.get(el);
+      if (!id) _ctlIds.set(el, id = _ctlNext++);
+      _ctl[id] = { el: el, label: label };
+      var c = { id: id, kind: tag === 'INPUT' ? type : native ? tag.toLowerCase() : 'button', label: label };
+      if (type === 'checkbox' || type === 'radio') c.checked = el.checked;
+      else if (type === 'password' || /\b(key|token|secret|password)\b/i.test(label)) c.value = el.value ? '(hidden)' : '';
+      else if (native && tag !== 'BUTTON') c.value = el.value;
+      if (tag === 'SELECT') c.options = Array.prototype.map.call(el.options, function(o) { return _text(o); }).slice(0, 40);
+      if (el.getAttribute('aria-pressed')) c.pressed = el.getAttribute('aria-pressed') === 'true';
+      if (el.disabled) c.disabled = true;
+      var area = el.parentElement && el.parentElement.closest('[role="dialog"],[aria-label],nav');
+      if (area) c.area = area.getAttribute('aria-label') || area.getAttribute('role') || 'nav';
+      out.push(c);
+    });
+    return out;
+  }
+  handlers.list_controls = function(p) {
+    var q = String(p.query || '').toLowerCase(), all = _scanControls(), from = p.offset || 0;
+    if (q) all = all.filter(function(c) { return (c.label + ' ' + (c.area || '') + ' ' + c.kind).toLowerCase().indexOf(q) >= 0; });
+    return { total: all.length, controls: all.slice(from, from + (p.limit || 80)) };
+  };
+  handlers.use_control = function(p) {
+    var c = _ctl[p.id], el = c && c.el;
+    if (!el || !el.isConnected || _ctlLabel(el) !== c.label) return { done: false, error: 'That control is gone or changed. Call list_controls again.' };
+    if (el.disabled) return { done: false, error: '"' + c.label + '" is disabled right now.' };
+    if (el.type === 'password') return { done: false, error: 'Passwords and keys are for the user to type.' };
+    var field = /^(SELECT|TEXTAREA)$/.test(el.tagName) || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(el.type));
+    if (field && p.value == null) return { done: false, error: 'Pass the new value for "' + c.label + '".' };
+    var v = p.value === 'true' ? true : p.value === 'false' ? false : p.value;
+    if (el.tagName === 'SELECT') {
+      var o = Array.prototype.find.call(el.options, function(x) { return x.value === String(v) || _text(x).toLowerCase() === String(v).toLowerCase(); });
+      if (!o) return { done: false, error: 'No option "' + v + '".', options: Array.prototype.map.call(el.options, function(x) { return _text(x); }) };
+      v = o.value;
+    }
+    return _act(c.label, p, function() {
+      if (!field) { if (typeof v !== 'boolean' || v !== (el.type === 'checkbox' ? el.checked : null)) el.click(); return; }
+      // the prototype's setter: React ignores a value written through its own
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, String(v));
+      ['input', 'change'].forEach(function(t) { el.dispatchEvent(new Event(t, { bubbles: true })); });
+      if (p.enter) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+  };
+
+  // Plain data only (no 3D objects), two levels deep, no keys or tokens.
+  function _brief(v, depth, from) {
+    if (v == null || typeof v !== 'object') return typeof v === 'function' ? undefined : v;
+    if (Array.isArray(v)) return depth ? { length: v.length, items: v.slice(from, from + 25).map(function(x) { return _brief(x, depth - 1, 0); }) } : '[' + v.length + ' items]';
+    if (Object.getPrototypeOf(v) !== Object.prototype) return '[' + ((v.constructor && v.constructor.name) || 'object') + ']';
+    if (!depth) return '{' + Object.keys(v).slice(0, 12).join(', ') + '}';
+    var out = {};
+    Object.keys(v).slice(0, 200).forEach(function(k) { out[k] = /(key|token|secret|password)$/i.test(k) ? '(hidden)' : _brief(v[k], depth - 1, 0); });
+    return out;
+  }
+  handlers.get_app_state = function(p) {
+    var v = _getState(), parts = String(p.path || '').split('.').filter(Boolean);
+    if (parts.some(function(k) { return /(key|token|secret|password)$/i.test(k); })) return 'Keys and tokens are not shared.';
+    for (var i = 0; i < parts.length; i++) {
+      if (v == null || !Object.prototype.hasOwnProperty.call(Object(v), parts[i])) return 'Nothing at "' + p.path + '".';
+      v = v[parts[i]];
+    }
+    var b = _brief(v, parts.length ? 2 : 1, p.offset || 0);
+    return b === undefined ? null : b;
+  };
+
+  // Also without the bridge: window.ClashControl.tools.list() / .call(name, args)
+  window._ccTools = {
+    list: function() { return _TOOLS.map(function(t) { return { name: t.name, description: t.description, inputSchema: _buildSchema(t.params) }; }); },
+    call: function(name, args) {
+      return new Promise(function(res) {
+        // the name comes from outside: only our own list is ever called
+        var own = Object.keys(handlers).find(function(k) { return k === name; });
+        if (!own) throw new Error('Unknown action: ' + name);
+        res(handlers[own](args || {}));
+      });
+    }
+  };
+
   // ── Tool manifest ─────────────────────────────────────────────────
   // Sent to the bridge on WebSocket connect so the binary can update its
   // /tools and /openapi.json endpoints without requiring a rebuild.
   // Schema format: JSON Schema subset (OpenAPI-compatible).
 
-  var _TOOL_MANIFEST = [
+  var _COMMANDS = [
     { name:'get_status',          description:'Snapshot of the current session: models (with source, version, lastSync and a coarse revision stamp per model — use to check sync with another live tool), clash/issue counts, detection rules, active tab, walk mode, theme. Includes connector:{state(receiving|ready|disconnected),ingesting,percent,elementCount} — when connector.ingesting is true the Revit model is still streaming in, so DO NOT act on model/clash data until state==="ready". Also detecting/detectionProgress and lastDetectionError.' },
     { name:'get_clashes',         description:'Detected clash pairs: status, priority, severity, storey, types/names, distance (mm), elevation (m), gridBay (nearest grid crossing e.g. "A-3" when a model has grids), disciplines (arch×structural vs same-discipline), and stable identity per side — uniqueIdA/B (Revit UniqueId, most reliable cross-doc key; prefer it), globalIdA/B (IFC GlobalId), revitIdA/B (ElementId, doc-local) — plus classificationA/B ({system,code} e.g. Uniclass or a national system) and modelAId/B.',
       params:{ status:{type:'string',enum:['all','open','resolved','approved','expected','closed'],opt:1}, category:{type:'string',opt:1}, limit:{type:'number',opt:1}, offset:{type:'number',opt:1} } },
@@ -1826,7 +2135,7 @@
       params:{ action:{type:'string'}, filter:{type:'string'} } },
     { name:'filter_clashes',      description:'Applies status/priority filters to the clash list UI.',
       params:{ status:{type:'string',opt:1}, priority:{type:'string',opt:1} } },
-    { name:'sort_clashes',        description:'Sorts the clash list by a field: status, priority, storey, typeA, typeB, distance, severity.',
+    { name:'sort_clashes',        description:'Sorts the clash list by severity, priority, distance, storey, name, date, spatial or none; add _asc / _desc for the direction.',
       params:{ sortBy:{type:'string'} } },
     { name:'group_clashes',       description:"Groups the clash list by a field or 'none' to ungroup.",
       params:{ groupBy:{type:'string'} } },
@@ -1835,12 +2144,12 @@
     { name:'set_view',            description:"Changes the 3D camera to a standard view: top, front, back, left, right, isometric, or reset.",
       params:{ view:{type:'string',enum:['top','front','back','left','right','isometric','reset']} } },
     { name:'set_render_style',    description:'Changes 3D render mode: standard, shaded, rendered, wireframe.',
-      params:{ style:{type:'string',enum:['standard','shaded','rendered','wireframe']} } },
+      params:{ style:{type:'string',enum:['standard','shaded','rendered','wireframe','xray']} } },
     { name:'set_section',         description:'Creates a section cutting plane along an axis. Optional position sets absolute world-space coordinate.',
       params:{ axis:{type:'string',enum:['x','y','z','none']}, position:{type:'number',opt:1} } },
     { name:'set_section_at',      description:'Places a section plane at an absolute world-space position on the given axis.',
       params:{ axis:{type:'string',enum:['x','y','z']}, position:{type:'number'}, cutHeight:{type:'number',opt:1} } },
-    { name:'color_by',            description:"Colors elements by a field: discipline, type, storey, model, status, or 'none' to reset.",
+    { name:'color_by',            description:"Colors elements by discipline, type, storey or material, or 'none' to reset.",
       params:{ by:{type:'string'} } },
     { name:'set_theme',           description:'Switches the UI between dark and light themes.',
       params:{ theme:{type:'string',enum:['dark','light']} } },
@@ -1853,8 +2162,17 @@
       params:{ tab:{type:'string'} } },
     { name:'measure',             description:"Activates measurement: 'length', 'angle', 'area', 'element' (read Qto_*), 'clearance' (min distance between two elements), 'stop', or 'clear'.",
       params:{ mode:{type:'string',enum:['length','angle','area','element','clearance','point','edge','stop','clear']} } },
-    { name:'takeoff',             description:'Aggregates length/area/volume across all elements matching an IFC type filter (e.g. IfcWall). Reads Qto_* quantity sets.',
-      params:{ filter:{type:'string'} } },
+    { name:'get_model_checks',    description:'Rule sets, class tables and takeoffs of this project, plus the ready-made ones. Read this before writing your own: it shows the format of rules, filters and keys.' },
+    { name:'save_model_check',    description:"Adds or replaces (same id) a rule set, class table or takeoff. item = the id of a ready-made one, or the object itself. Filter = lines {mode:add|and|not, type:'IfcWall;IfcDoor', key, op, val} read top to bottom. Keys: @type @typeName @name @longName @storey @room @material @code @system @model @discipline @class:<id>, #area #volume #length #width #height, or a property name / Pset.Property. ops: is isnt has set unset gte lte (* and ? wildcards, ; = one of). Lengths in metres. Rule {name, kind, on:filter, ...}: value{key,op,val} agree{key,op,key2} alike{by,key} unique{key} gap{to,min,dir} reach{to,max,dir} front{to,depth} inside{to,min%,max%} holds{to,min,max} (rooms) program{rows:[{name,n,area}]} storey{tol} escape{max,to,width} (rooms: longest walk to an exit; to = exits, empty = doors outside) twoways{max,to,width} (rooms: walk before there are two separate ways out) compartments{key,key2,max,min} (rooms: fire compartments; key = property with the compartment or empty, key2 = fire rating property, max m², min minutes); optional sev, cross (only between models), after:{rule,which:ok|bad}.",
+      params:{ kind:{type:'string',enum:['sets','classes','takeoffs']}, item:{type:'object'} } },
+    { name:'run_model_check',     description:'Runs a rule set (id or name; ready-made ones too) on the visible models and returns counts per rule and the results: what is wrong, on which element, its GlobalId and a key for decide_model_check. Earlier decisions stay; status new = not there in the run before.',
+      params:{ set:{type:'string',opt:1}, status:{type:'string',enum:['open','new','fix','accepted','all'],opt:1}, rule:{type:'string',opt:1}, rerun:{type:'boolean',opt:1}, limit:{type:'number',opt:1}, offset:{type:'number',opt:1} } },
+    { name:'decide_model_check',  description:'Accepts results of the last model check, marks them to fix, or opens them again. The note says why; it stays with the result in later versions of the model.',
+      params:{ keys:{type:'array',items:{type:'string'}}, decision:{type:'string',enum:['accept','fix','open']}, note:{type:'string',opt:1} } },
+    { name:'add_slides',          description:'Makes presentation slides: one per result of the last model check (keys), with its view, highlighted elements and text; without keys one slide of the view as it is now, with your title and text. The user presents them or saves them as a PDF.',
+      params:{ keys:{type:'array',items:{type:'string'},opt:1}, title:{type:'string',opt:1}, text:{type:'string',opt:1} } },
+    { name:'takeoff',             description:'Quantities in m, m² and m³, per type, storey, room, class or any property: the name of a takeoff, or an IFC type (filter) with columns such as ["@storey","@typeName","#count","#area","#volume"]. Uses the quantities in the file, else measures the shape and says how many it measured.',
+      params:{ filter:{type:'string',opt:1}, name:{type:'string',opt:1}, columns:{type:'array',items:{type:'string'},opt:1}, limit:{type:'number',opt:1} } },
     { name:'set_measure_units',   description:"Changes measurement display units. 'auto' detects from IFC; 'metric' uses mm/m; 'imperial-decimal' uses ft.dec; 'imperial-fractional' uses ft' in\".",
       params:{ units:{type:'string',enum:['auto','metric','imperial-decimal','imperial-fractional']} } },
     { name:'walk_mode',           description:'Enables or disables first-person walk mode.',
@@ -1911,7 +2229,31 @@
       params:{ name:{type:'string'} } },
     { name:'toggle_model',        description:'Shows or hides a model by name.',
       params:{ name:{type:'string'}, visible:{type:'boolean'} } },
-    { name:'run_data_quality',    description:'Runs the general and BIM-basics data quality checks plus any national data standard (country pack) that applies to the loaded models.' }
+    { name:'run_data_quality',    description:'Runs the general and BIM-basics data quality checks plus any national data standard (country pack) that applies to the loaded models.' },
+    { name:'open_model',          description:'Opens a model (.ifc, .ifczip) or issues (.bcf) from a file on this computer.',
+      params:{ path:{type:'string',description:'Full path of the file'} } },
+    { name:'look',                description:'Takes a picture of the 3D view so you can see it.' },
+    { name:'mouse_in_view',       description:'Uses the mouse in the 3D view, like a person: click to select an element or place a measuring point, double-click, or drag (dx, dy) to orbit, or to look around in walk mode. Aim with point (world position, e.g. from an element or clash) or with x, y (0 to 1 across the view).',
+      params:{ point:{type:'array',items:{type:'number'},opt:1}, x:{type:'number',opt:1}, y:{type:'number',opt:1}, dx:{type:'number',opt:1,description:'Drag distance in pixels'}, dy:{type:'number',opt:1}, button:{type:'string',enum:['left','middle','right'],opt:1}, double:{type:'boolean',opt:1} } },
+    { name:'press_key',           description:"Presses or holds a key in the 3D view: any shortcut, and walking (walk mode: 'KeyW' forward, 'KeyS' back, 'KeyA' / 'KeyD' sideways, 'KeyQ' / 'KeyE' up / down). ms = how long to hold.",
+      params:{ code:{type:'string',description:"KeyboardEvent.code, e.g. 'KeyW', 'Enter', 'Escape'"}, ms:{type:'number',opt:1}, shift:{type:'boolean',opt:1}, ctrl:{type:'boolean',opt:1} } },
+    { name:'list_controls',       description:'Lists the buttons, fields, lists and checkboxes now on screen, with id, label, value and options. Use it with use_control when no command fits.',
+      params:{ query:{type:'string',opt:1,description:'Only controls with this text'}, limit:{type:'number',opt:1}, offset:{type:'number',opt:1} } },
+    { name:'use_control',         description:'Clicks a control from list_controls, or fills it in when value is given (text, an option, true or false). If the answer has needsUser, ask the user before you repeat the call.',
+      params:{ id:{type:'number'}, value:{type:'string',opt:1}, enter:{type:'boolean',opt:1,description:'Press Enter after filling in'} } },
+    { name:'get_app_state',       description:"Reads any part of the app's state by path, e.g. 'rules', 'prefs', 'measurements', 'clashes.12'. Without a path: the list of parts.",
+      params:{ path:{type:'string',opt:1}, offset:{type:'number',opt:1} } }
+  ];
+
+  // What an AI connects to: find a command, run a command. MCP needs at least
+  // one "tool" to call; every function is a command (the list above plus the
+  // command palette), so there is one registry and nothing to keep in step. The commands can still be
+  // called by their own name (REST /call/{name}, older clients).
+  var _TOOLS = [
+    { name:'list_commands',       description:'Finds commands. Start with the command get_status. Everything ClashControl can do is a command: read clashes, elements and issues, run checks, measure, walk, move the view, cut sections, color, export, change projects. With a query you also get the arguments.',
+      params:{ query:{type:'string',opt:1,description:"Words to look for, e.g. 'measure' or 'clash status'"} } },
+    { name:'run_command',         description:'Runs a command from list_commands. If the answer has needsUser, ask the user before you repeat the call.',
+      params:{ command:{type:'string'}, args:{type:'object',opt:1,description:'Arguments of the command'}, answer:{type:'string',opt:1,description:'Text for a question the app asks'}, confirmed_by_user:{type:'boolean',opt:1,description:'Only true after the user agreed'} } }
   ];
 
   // Convert compact schema to JSON Schema object format used by MCP/OpenAPI
@@ -1972,10 +2314,7 @@
       // Announce full tool manifest so the bridge can update /tools and /openapi.json
       // without requiring a binary rebuild when new handlers are added.
       try {
-        var manifest = _TOOL_MANIFEST.map(function(t) {
-          return { name: t.name, description: t.description, inputSchema: _buildSchema(t.params) };
-        });
-        _ws.send(JSON.stringify({ type: 'tool_manifest', tools: manifest }));
+        _ws.send(JSON.stringify({ type: 'tool_manifest', tools: window._ccTools.list() }));
       } catch (e) { console.warn('[Smart Bridge] Failed to send tool manifest:', e); }
     };
 
@@ -2012,11 +2351,10 @@
         // Tool call request
         if (msg.id != null && msg.action) {
           if (d) d({t:'UPD_SMART_BRIDGE', u:{llmConnected:true}});
-          var handler = handlers[msg.action];
-          var result;
-          if (handler) { try { result = handler(msg.params || {}); } catch (e) { result = 'Error: ' + e.message; } }
-          else { result = 'Unknown action: ' + msg.action; }
-          _ws.send(JSON.stringify({ id: msg.id, result: result }));
+          var from = this; // the socket that asked
+          window._ccTools.call(msg.action, msg.params).catch(function(e) { return 'Error: ' + e.message; }).then(function(result) {
+            if (from.readyState === 1) from.send(JSON.stringify({ id: msg.id, result: result === undefined ? null : result }));
+          });
         }
       } catch (e) { console.error('[Smart Bridge] Message error:', e); }
     };
@@ -2327,7 +2665,7 @@
                     : html`Auto-configures <code style=${{fontSize:'0.58rem',background:'var(--bg-tertiary)',padding:'1px 3px',borderRadius:2}}>~/.config/claude-desktop/claude_desktop_config.json</code> and restarts Claude.`}
                 ${' Or run '}
                 <code style=${{fontSize:'0.58rem',background:'var(--bg-tertiary)',padding:'1px 3px',borderRadius:2}}>node mcp-server.js --install</code>
-                ${' in the ClashControl folder for all 66 tools.'}
+                ${' in the ClashControl folder.'}
               </div>
               <details>
                 <summary style=${{fontSize:'0.58rem',color:'var(--text-faint)',cursor:'pointer',userSelect:'none'}}>${_i18n('smartBridge.showBlockToAdd','Show block to add')}</summary>

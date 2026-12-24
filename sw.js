@@ -66,10 +66,7 @@ var PRECACHE = [
   'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/exporters/GLTFExporter.js',
   'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/loaders/PLYLoader.js',
   'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/loaders/PCDLoader.js',
-  'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/postprocessing/EffectComposer.js',
-  'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/postprocessing/RenderPass.js',
-  'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/postprocessing/SAOPass.js',
-  'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/postprocessing/OutlinePass.js',
+  'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/postprocessing/GTAOPass.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'
 ];
@@ -164,7 +161,7 @@ self.addEventListener('fetch', function(e) {
       fetch(e.request).then(function(response) {
         if (response.status === 200) {
           var clone = response.clone();
-          caches.open(CACHE).then(function(cache) { cache.put(e.request, clone); });
+          caches.open(CACHE).then(function(cache) { return cache.put(e.request, clone); }).catch(function() {}); // storage full: next time
         }
         return response;
       }).catch(function() {
@@ -187,7 +184,7 @@ self.addEventListener('fetch', function(e) {
             parsedUrl.pathname.indexOf('/addons/') === 0;
           if (ALLOWED_CDN_HOSTS[host] || sameOriginAddon) {
             var clone = response.clone();
-            caches.open(CACHE).then(function(cache) { cache.put(e.request, clone); });
+            caches.open(CACHE).then(function(cache) { return cache.put(e.request, clone); }).catch(function() {}); // storage full: next time
           }
         }
         return response;

@@ -22,9 +22,11 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { offlineDepsEnabled, routeOfflineDeps } from '../browser/_offline-deps.mjs';
 
+const nativeHost = createRequire(import.meta.url)('../_native-host.js');
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const MIME = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
@@ -159,7 +161,7 @@ function installHelpers() {
   const orig = {};
   for (const k of wasmKeys) orig[k] = window[k];
   const P0 = window._ccNarrowPool;
-  const poolDefaults = { minCandidates: P0.minCandidates, minCandidatesHardOnly: P0.minCandidatesHardOnly, nativeMinCandidates: P0.nativeMinCandidates, disabled: P0.disabled, forceJs: P0.forceJs, maxWorkers: P0.maxWorkers };
+  const poolDefaults = { minCandidates: P0.minCandidates, nativeMinCandidates: P0.nativeMinCandidates, disabled: P0.disabled, forceJs: P0.forceJs, maxWorkers: P0.maxWorkers };
   const s0 = st();
   const H = window.__ccH = {
     orig, poolDefaults,
@@ -168,7 +170,7 @@ function installHelpers() {
     bootLocale: window._ccGetLocale ? window._ccGetLocale() : '',
     native: null, nativeErr: null,
     wasmReady: () => typeof orig._ccWasmIntersect === 'function' && !!orig._ccWasmEngine,
-    async ensureNative(bridgeSrc) {
+    async ensureNative({ bridgeSrc, hostSrc }) {
       if (H.native || H.nativeErr) return H.nativeErr;
       try {
         // The desktop engine does not need the browser's WASM addon: on page
@@ -178,34 +180,7 @@ function installHelpers() {
         const mod = await import(urls.js);
         await mod.default({ module_or_path: urls.wasm });
         const eng = new mod.Engine();
-        const enc = (rs) => { const o = [rs.length]; rs.forEach((r) => { if (r === undefined) o.push(-1); else { o.push(r.length); for (const x of r) o.push(x); } }); return new Float64Array(o).buffer; };
-        window.__natCalls = { register: 0, intersect: 0, mindist: 0, within: 0 };
-        window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
-          if (cmd === 'engine_info') return { api: 1, threads: 4, meshes: 0, floats: 0, within: true };
-          if (cmd === 'register_meshes') {
-            window.__natCalls.register++;
-            const dv = new DataView(args.buffer, args.byteOffset, args.byteLength), n = dv.getUint32(0, true);
-            let off = 4 + 8 * n;
-            for (let i = 0; i < n; i++) { const id = dv.getUint32(4 + 8 * i, true), len = dv.getUint32(8 + 8 * i, true); eng.register(id, new Float32Array(args.buffer.slice(args.byteOffset + off, args.byteOffset + off + len * 4))); off += len * 4; }
-            return n;
-          }
-          if (cmd === 'unregister_mesh') return eng.unregister(args.id);
-          if (cmd === 'clear_meshes') { eng.clear(); return null; }
-          if (cmd === 'min_dist_within_batch') {
-            window.__natCalls.within++;
-            const seed = new Float64Array(args.buffer.slice(args.byteOffset, args.byteOffset + 8))[0];
-            const u = new Uint32Array(args.buffer.slice(args.byteOffset + 8, args.byteOffset + args.byteLength)), out = [];
-            for (let i = 0; i < u.length; i += 2) out.push(eng.min_distance_within(u[i], u[i + 1], seed));
-            return enc(out);
-          }
-          if (cmd === 'intersect_batch' || cmd === 'min_dist_batch') {
-            window.__natCalls[cmd === 'intersect_batch' ? 'intersect' : 'mindist']++;
-            const u = new Uint32Array(args.buffer.slice(args.byteOffset, args.byteOffset + args.byteLength)), out = [];
-            for (let i = 0; i < u.length; i += 2) out.push(cmd === 'intersect_batch' ? eng.intersect(u[i], u[i + 1]) : eng.min_distance(u[i], u[i + 1]));
-            return enc(out);
-          }
-          throw new Error('command not allowed: ' + cmd);
-        } };
+        window.__TAURI_INTERNALS__ = { invoke: (0, eval)('(' + hostSrc + ')')(eng) };
         (0, eval)(bridgeSrc);
         for (let i = 0; i < 200 && !window._ccNativeNarrow; i++) await sleep(50);
         if (!window._ccNativeNarrow) throw new Error('bridge did not publish the native path (self-check failed?)');
@@ -220,7 +195,7 @@ function installHelpers() {
       Object.assign(P, poolDefaults);
       delete window._ccNativeNarrow;
       if (mode === 'auto') return;
-      P.disabled = !(mode.startsWith('pool') || mode === 'native'); P.minCandidates = 0; P.minCandidatesHardOnly = 0; P.nativeMinCandidates = 0; P.forceJs = false; P.maxWorkers = 0;
+      P.disabled = !(mode.startsWith('pool') || mode === 'native'); P.minCandidates = 0; P.nativeMinCandidates = 0; P.forceJs = false; P.maxWorkers = 0;
       if (mode === 'native' && H.native) window._ccNativeNarrow = H.native;
       if (mode === 'js' || mode === 'pool-js') { for (const k of wasmKeys) delete window[k]; P.forceJs = mode === 'pool-js'; }
       else if (mode === 'wasm') delete window._ccWasmEngine;
@@ -778,7 +753,7 @@ class Harness {
       throw e;
     }
   }
-  async ensureNative(P) { return P.ev((src) => window.__ccH.ensureNative(src), this.bridgeSrc); }
+  async ensureNative(P) { return P.ev((src) => window.__ccH.ensureNative(src), { bridgeSrc: this.bridgeSrc, hostSrc: nativeHost.toString() }); }
   async health(P) { return P.ev(() => window.__ccP.health()); }
   async errors(P) {
     const inPage = await P.ev(() => ({ errors: window.__ccP.errors.slice(), rejections: window.__ccP.rejections.slice(), consoleErrors: window.__ccP.consoleErrors.slice() }));

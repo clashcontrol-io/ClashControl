@@ -9,25 +9,23 @@ No fork: desktop capabilities arrive via `addons/tauri-bridge.js`
 The shell exposes the Rust clash narrow phase (the same `engine/` crate the
 WASM build uses, built with its `native` feature: cached BVHs + rayon over
 `cores - 1` threads) as Tauri commands in `src-tauri/src/engine_cmds.rs`:
-`register_meshes`, `register_mesh`, `unregister_mesh`, `clear_meshes`,
-`intersect_batch`, `min_dist_batch`, `engine_info`. Payloads are raw
-little-endian bytes (layouts in `engine/src/native.rs`, module `wire`).
-Nothing else is callable: `build.rs` declares the commands and
-`src-tauri/capabilities/default.json` grants exactly those (`csp` is
-unchanged, `null`).
+`narrow` and `engine_info`. Payloads are raw little-endian bytes (layout in
+`engine/src/native.rs`). Nothing else is callable: `build.rs` declares the
+commands and `src-tauri/capabilities/default.json` grants exactly those (`csp`
+is unchanged, `null`).
 
 At startup `addons/tauri-bridge.js` diffs the commands against the JS
 reference (same self-check idea as `addons/wasm-engine.js`) and only then
 publishes `window._ccNativeNarrow`, which the core's narrow-phase pool layer
 uses instead of Web Workers. On any error the run falls back to WASM/JS, and
-the Python local-engine install prompts are hidden in the desktop app.
+the ClashControlEngine install prompts are hidden in the desktop app.
 
 Test it:
 
     cd engine && cargo test && cargo test --features native
     node desktop/build-dist.cjs
     npx @tauri-apps/cli@^2 icon icons/icon-512.png -o desktop/src-tauri/icons
-    cd desktop/src-tauri && cargo test   # command fns, wire codec, capability sync
+    cd desktop/src-tauri && cargo test   # commands, capability sync
     node --test tests/tauri-bridge.test.js   # from the repo root
 
 Status and honest limits: see `docs/TAURI.md` (Phase 2). Not done yet:

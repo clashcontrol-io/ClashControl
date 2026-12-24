@@ -6,7 +6,8 @@
  * Modes:
  *   Normal  — WebSocket server (port 19802) + REST API (port 19803).
  *             Auto-configures Claude Desktop on first run.
- *   --mcp   — MCP stdio server (66 tools). Claude Desktop spawns this.
+ *   --mcp   — MCP stdio server (list_commands + run_command). Claude Desktop spawns this.
+ *   --headless — Normal, plus the app in an invisible browser (bridge-headless.js).
  *   --install — Writes Claude Desktop config and exits.
  *
  * REST API endpoints (port 19803):
@@ -70,6 +71,7 @@ const { checkAutonomy } = require('./bridge-governance');
 const auditLog = require('./bridge-audit');
 const bridgeUpdate = require('./bridge-update');
 const security = require('./bridge-security');
+const headless = require('./bridge-headless');
 
 const VERSION  = require('./bridge-version.json').version;
 const WS_PORT  = parseInt(process.env.CLASHCONTROL_WS_PORT || '19802', 10);
@@ -330,7 +332,8 @@ async function runAgentLoop(userMessage, history, cfg) {
   const systemPrompt =
     'You are an AI assistant controlling ClashControl, a BIM/IFC clash detection application. ' +
     'You have tools to read model data, run clash detection, update clashes, control the 3D viewport, manage issues, and more. ' +
-    'Call get_status first to understand what the user is working with. Be concise and actionable in your final answers.';
+    'Run the command get_status first to understand what the user is working with. Find what you need with list_commands and run it with run_command; ' +
+    'the commands list_controls and use_control reach anything else on screen. Be concise and actionable in your final answers.';
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -339,7 +342,7 @@ async function runAgentLoop(userMessage, history, cfg) {
   ];
 
   let toolCallCount = 0;
-  const MAX_ITERS = 10;
+  const MAX_ITERS = 30;
 
   for (let i = 0; i < MAX_ITERS; i++) {
     const resp = await callLlmApi(cfg, messages, tools);
@@ -365,6 +368,7 @@ async function runAgentLoop(userMessage, history, cfg) {
       try {
         const args = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
         result = await governedCallBrowser(tc.function.name, args, 'agent:chat-loop');
+        if (result && result.image) result = 'A picture was taken, but this chat cannot show it to you.';
       } catch (e) {
         result = { error: e.message, ...(e.steering ? { steering: e.steering } : {}) };
       }
@@ -543,6 +547,13 @@ function callBrowser(action, params) {
       const err = new Error('ClashControl is not connected. Open ClashControl in your browser and enable the Smart Bridge addon.');
       err.code = ERR.BROWSER_NOT_CONNECTED;
       return reject(err);
+    }
+    // open_model names a file on this computer; the page gets a one-time address for it
+    const cmd = action === 'run_command' ? (params || {}).command : action;
+    if (cmd === 'open_model') {
+      const args = (action === 'run_command' ? params.args : params) || {};
+      try { params = Object.assign({}, args, headless.offerFile(args.path, 'http://127.0.0.1:' + REST_PORT)); action = cmd; }
+      catch (e) { return reject(e); }
     }
     const id = ++_seq;
     const timer = setTimeout(() => {
@@ -724,6 +735,8 @@ const httpServer = http.createServer(async (req, res) => {
     });
   }
 
+  if (req.method === 'GET' && pathname.startsWith('/file/') && headless.sendFile(pathname.slice(6), res)) return;
+
   if (req.method === 'GET' && pathname === '/tools') {
     return json(200, _manifest);
   }
@@ -844,7 +857,7 @@ const httpServer = http.createServer(async (req, res) => {
 httpServer.on('clientError', (e, sock) => {
   try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch (_) {}
 });
-httpServer.listen(REST_PORT, '127.0.0.1');
+httpServer.listen(REST_PORT, '127.0.0.1', () => { if (process.argv.includes('--headless')) headless.start(); });
 httpServer.on('error', (e) => console.error('[SmartBridge] HTTP error:', e.message));
 
 // IPv6 loopback mirror — delegates to the same request handler as httpServer.

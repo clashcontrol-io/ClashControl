@@ -160,6 +160,7 @@ async function runMode(useWasm) {
   if (useWasm) {
     assert.strictEqual(ready.wasm, true, 'worker WASM self-check must pass: ' + ready.err);
     assert.strictEqual(ready.engine, true, 'worker cached Engine must be trusted');
+    assert.strictEqual(ready.whole, true, 'Engine.narrow must pass the worker self-check');
   } else {
     assert.strictEqual(ready.wasm, false);
   }

@@ -66,6 +66,7 @@ try {
   await page.waitForFunction(booted, null, { timeout: 60_000 });
 
   // ── legacy per-browser key: adopted once by the first project opened ──
+  await page.waitForTimeout(1000); // the first boot's own project read must be over, or it takes the key
   await page.evaluate(() => localStorage.setItem('cc_section', JSON.stringify({ axis: 'z', pos: 0.3, custom: null, flip: false, hatch: false, box: null })));
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(booted, null, { timeout: 60_000 });

@@ -365,7 +365,7 @@ try {
     const k = window._ccListPerfCounters, st = window._ccLatestState;
     const c = st.clashes.find((x) => !x.aiSeverity && x.type === 'hard') || st.clashes[0];
     const a0 = k.clashMarkers;
-    window._ccDispatch({ t: 'UPD_CLASH', id: c.id, u: { status: 'resolved' } });
+    window._ccDispatch({ t: 'UPD_CLASH', id: c.id, u: { status: 'confirmed' } }); // resolved, closed and denied ones lose their marker
     await new Promise((r) => setTimeout(r, 300));
     const afterStatus = k.clashMarkers - a0;
     window._ccDispatch({ t: 'UPD_CLASH', id: c.id, u: { status: 'open' } });

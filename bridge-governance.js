@@ -2,7 +2,7 @@
 /**
  * ClashControl Smart Bridge — tool governance
  *
- * Every one of the 66 tools in mcp-server.js / addons/smart-bridge.js reaches
+ * Every tool in mcp-server.js / addons/smart-bridge.js reaches
  * a live project through smart-bridge-server.js's callBrowser(). Until now
  * that path had no policy layer: an LLM (or any local process that can reach
  * the REST/MCP surface) could call delete_model, delete_issue, delete_sheet,
@@ -30,7 +30,7 @@ const READ_ONLY = new Set([
   'get_data_quality', 'get_levels', 'get_grids', 'get_issues',
   'get_element_by_guid', 'get_element_properties', 'list_storeys',
   'list_2d_sheets', 'get_model_bounds', 'get_camera', 'get_model_info',
-  'run_data_quality', 'takeoff',
+  'run_data_quality', 'takeoff', 'get_model_checks', 'list_commands', 'list_controls', 'get_app_state', 'look',
 ]);
 
 // Tools that mutate something, but the something is either pure view/UI
@@ -51,6 +51,8 @@ const REVERSIBLE = new Set([
   'run_detection', 'run_detection_ruleset', 'update_clash', 'create_issue',
   'update_issue', 'promote_clash_to_issue', 'ingest_detection_feedback',
   'create_project', 'switch_project', 'rename_model', 'toggle_model',
+  'save_model_check', 'run_model_check', 'decide_model_check', 'add_slides',
+  'mouse_in_view', 'press_key', 'use_control', 'open_model',
 ]);
 
 // Everything else is DESTRUCTIVE by default (fail safe for tools added after
@@ -63,7 +65,14 @@ const DESTRUCTIVE = new Set([
   'import_bcf',
 ]);
 
-function classifyTool(name) {
+function classifyTool(name, params) {
+  // run_command is as risky as the command it runs. A name that is not in the
+  // lists is a command-palette entry; like use_control it is checked in the
+  // app, which asks for the user's agreement before anything is removed.
+  if (name === 'run_command') {
+    const cmd = (params && params.command) || '';
+    return READ_ONLY.has(cmd) ? 'read_only' : DESTRUCTIVE.has(cmd) ? 'destructive' : 'reversible';
+  }
   if (READ_ONLY.has(name)) return 'read_only';
   if (REVERSIBLE.has(name)) return 'reversible';
   if (DESTRUCTIVE.has(name)) return 'destructive';
@@ -90,7 +99,7 @@ function gateEnabled() {
  * ToolSteering.Error uses, so a calling LLM can self-correct.
  */
 function checkAutonomy(toolName, params) {
-  const tier = classifyTool(toolName);
+  const tier = classifyTool(toolName, params);
 
   if (!gateEnabled()) return { allowed: true, tier };
 
@@ -114,14 +123,14 @@ function checkAutonomy(toolName, params) {
   if (tier === 'reversible') return { allowed: true, tier };
 
   // tier === 'destructive'
-  if (params && params.confirm === true) return { allowed: true, tier };
+  if (params && (params.confirm === true || params.confirmed_by_user === true)) return { allowed: true, tier };
 
   return {
     allowed: false,
     tier,
     error: {
       reason: `'${toolName}' is a destructive action (${destructiveReason(toolName)}) and requires explicit confirmation.`,
-      next_step: `Resend the same call with "confirm": true in the arguments once you've verified this is what the user wants.`,
+      next_step: `Resend the same call with "${toolName === 'run_command' ? 'confirmed_by_user' : 'confirm'}": true in the arguments once you've verified this is what the user wants.`,
       context: { tool: toolName, tier, params: params || {} },
     },
   };

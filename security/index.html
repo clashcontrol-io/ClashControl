@@ -133,8 +133,8 @@
   <h3>2. Shared projects (opt-in)</h3>
   <p>If you create a shared project (for team coordination), only the <strong>issue metadata</strong> (status, priority, assignee, title) syncs through our backend &mdash; never the IFC geometry. Each teammate loads their own local copy of the IFC file. No accounts, no logins; a short project key is your only identifier.</p>
 
-  <h3>3. AI assistant (opt-out)</h3>
-  <p>The natural-language command bar sends your <em>typed command</em> (e.g.&nbsp;&ldquo;show structural vs MEP clashes&rdquo;) to our serverless function, which routes it to a Groq LLM for parsing. Model names and project names are stripped before transmission. You can disable AI entirely or bring your own LLM via the Smart Bridge connector (the chat then talks to <code>localhost</code> only).</p>
+  <h3>3. Your own AI (off until you connect it)</h3>
+  <p>ClashControl has no built-in AI chat. If you connect your own AI (Claude, ChatGPT or a model on your computer), it talks to ClashControl through the Smart Bridge program on your computer, not through our servers. Your AI then receives the model data it asks for (such as clashes, element names and pictures of the view) under the terms of the AI you chose. Deleting data needs your confirmation.</p>
 
   <h2>Audit trail for AI decisions</h2>
 

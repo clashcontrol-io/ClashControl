@@ -11,13 +11,7 @@ fn main() {
     tauri::Builder::default()
         .manage(engine)
         .invoke_handler(tauri::generate_handler![
-            engine_cmds::register_meshes,
-            engine_cmds::register_mesh,
-            engine_cmds::unregister_mesh,
-            engine_cmds::clear_meshes,
-            engine_cmds::intersect_batch,
-            engine_cmds::min_dist_batch,
-            engine_cmds::min_dist_within_batch,
+            engine_cmds::narrow,
             engine_cmds::engine_info,
         ])
         .run(tauri::generate_context!())

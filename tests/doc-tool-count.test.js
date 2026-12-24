@@ -36,13 +36,6 @@ const FILES_WITH_TOOL_COUNT_CLAIMS = [
   '.github/workflows/release-smart-bridge.yml',
 ];
 
-// One deliberate exception: docs/MCP_BUILD_GUIDE.md's worked-examples section
-// honestly states it only documents a SUBSET of tools ("N of TOTAL
-// documented below") rather than falsely claiming completeness. For that
-// phrasing, TOTAL must still equal TOOLS.length, but N is checked against
-// the actual number of documented examples instead of the full count.
-const PARTIAL_COUNT_PATTERN = /\((\d+) of (\d+) documented below/i;
-
 test('every stated tool count matches mcp-server.js TOOLS.length', () => {
   const TOOLS = readToolsArray();
   const expected = TOOLS.length;
@@ -54,23 +47,8 @@ test('every stated tool count matches mcp-server.js TOOLS.length', () => {
     if (!fs.existsSync(abs)) continue; // file removed — nothing to check
     const text = fs.readFileSync(abs, 'utf8');
 
-    const partial = text.match(PARTIAL_COUNT_PATTERN);
-    if (partial) {
-      const [, documentedCount, totalCount] = partial;
-      if (parseInt(totalCount, 10) !== expected) {
-        mismatches.push(`${rel}: "${partial[0]}" total (expected ${expected})`);
-      }
-      const actualDocumented = (text.match(/server\.registerTool\(/g) || []).length;
-      if (parseInt(documentedCount, 10) !== actualDocumented) {
-        mismatches.push(`${rel}: claims ${documentedCount} documented, found ${actualDocumented} registerTool( calls`);
-      }
-    }
-
     let m;
     while ((m = countPattern.exec(text))) {
-      if (partial && m.index >= text.indexOf(partial[0]) && m.index < text.indexOf(partial[0]) + partial[0].length) {
-        continue; // already checked above with the partial-count rule
-      }
       const found = parseInt(m[1], 10);
       if (found !== expected) {
         mismatches.push(`${rel}: found "${m[0]}" (expected ${expected})`);

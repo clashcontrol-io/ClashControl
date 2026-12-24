@@ -209,6 +209,23 @@ say which table they come from, not the user's region setting).
 - `codePattern` must be a simple regular expression (max 200 characters, no
   nested quantifiers). `source` is required for every table.
 
+## Ready-made checks (`templates`)
+
+Rule sets, class tables and takeoffs offered in the Model check panel under
+"Ready-made", next to the neutral ones. Every entry needs an `id`, `name` and
+`source`.
+
+```json
+"templates": {
+  "sets":     [{ "id": "nl-ils", "name": "…", "source": "…", "rules": [{ "id": "code", "name": "…", "kind": "value", "key": "@code", "op": "is", "val": "??.??*", "on": [{ "mode": "add", "type": "IfcWall" }] }] }],
+  "classes":  [{ "id": "nl-sfb", "name": "…", "source": "…", "rows": [{ "key": "@code", "op": "is", "val": "21*", "cls": "21 Buitenwanden" }] }],
+  "takeoffs": [{ "id": "nl-sfb", "name": "…", "source": "…", "on": [], "cols": [{ "key": "@class:nl-sfb", "how": "group" }, { "key": "#area", "how": "sum" }] }]
+}
+```
+
+The rule kinds and keys are those of `addons/checks.js` (docs/INTERNALS.md
+§21.74). A set or takeoff that uses `@class:<id>` brings that class table along.
+
 ## Adding a pack
 
 1. Copy `_template.json` to `<region>.json` and delete the sections you

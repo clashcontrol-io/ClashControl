@@ -5,8 +5,8 @@
 // rule before the legacy boolean at each level), the old boolean matrix
 // still resolving exactly as before, per-pair gap resolution together with
 // the per-type-pair tolerance (the engine's real _pairGapMFor / broad-phase
-// margin, extracted from index.html), the run signature, the local-engine
-// gate failing closed, project-codec round trip, the Standards migration,
+// margin, extracted from index.html), the run signature,
+// the project-codec round trip, the Standards migration,
 // templates and the severity hook.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,7 +18,7 @@ const classification = require('../clash-classification-core.js');
 const codec = require('../project-codec.js');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const leSrc = fs.readFileSync(path.join(__dirname, '..', 'addons', 'local-engine.js'), 'utf8');
+
 function between(text, a, b) {
   const i = text.indexOf(a);
   assert.ok(i !== -1, 'not found: ' + a);
@@ -182,37 +182,6 @@ test('run signature includes matrixRules; absent and empty are the same run', ()
   assert.notEqual(s1, s0);
   assert.notEqual(sig(models, Object.assign({}, base, { matrixRules: { 'mep:structural': { mode: 'clearance', gapMm: 101 } } }), null), s1, 'gap change');
   assert.notEqual(sig(models, Object.assign({}, base, { matrixRules: { 'mep:structural': { mode: 'clearance', gapMm: 100, severity: 'major' } } }), null), s1, 'severity change');
-});
-
-// ── local engine ──
-const leBlock = between(leSrc, 'function _clashFromEngineResult(c, elA, elB, mA, mB, rules) {', '\n  function _detectOnLocalEngine(');
-function leApi(win) {
-  return new Function('window', leBlock + '\nreturn { can: _localEngineCanHandle, filter: _applyClientSideRuleFilters };')(win);
-}
-
-test('local-engine gate fails closed when a cell gap exceeds maxGap (or the core is missing)', () => {
-  const api = leApi({ _ccClashDisciplineCore: core });
-  assert.equal(api.can({ maxGap: 50 }).ok, true);
-  assert.equal(api.can({ maxGap: 50, matrixRules: { 'mep:structural': { mode: 'clearance', gapMm: 100 } } }).ok, false);
-  assert.equal(api.can({ maxGap: 50, matrixRules: { 'mep:structural': { mode: 'clearance', gapMm: 50 } } }).ok, true);
-  assert.equal(api.can({ maxGap: 50, matrixRules: { 'mep:structural': { mode: 'hard' } } }).ok, true);
-  assert.equal(leApi({}).can({ maxGap: 50, matrixRules: { 'mep:structural': { mode: 'hard' } } }).ok, false, 'no core: fail closed');
-  assert.equal(leApi({}).can({ maxGap: 50, matrixRules: {} }).ok, true);
-});
-
-test('local-engine client filter tightens soft clashes to the cell gap (type-pair tolerance first)', () => {
-  const api = leApi({ _ccClashDisciplineCore: core });
-  const rules = { maxGap: 50, matrixRules: { 'mep.ventilation:structural': { mode: 'clearance', gapMm: 20 }, 'architectural:structural': { mode: 'hard' } },
-    toleranceByTypePair: { 'IfcBeam:IfcDuctSegment': 40 } };
-  const C = (id, a, b, ta, tb, dist) => ({ id, type: 'soft', distance: dist, trades: [a, b], elemAType: ta, elemBType: tb });
-  const out = api.filter([
-    C(1, 'mep.ventilation', 'structural', 'IfcDuctSegment', 'IfcWall', 10),
-    C(2, 'mep.ventilation', 'structural', 'IfcDuctSegment', 'IfcWall', 30),
-    C(3, 'mep.ventilation', 'structural', 'IfcDuctSegment', 'IfcBeam', 30),
-    C(4, 'architectural', 'structural', 'IfcDoor', 'IfcWall', 5),
-    C(5, 'civil', 'structural', 'IfcSlab', 'IfcWall', 45)
-  ], rules).map((c) => c.id);
-  assert.deepEqual(out, [1, 3, 5]);
 });
 
 // ── project codec ──

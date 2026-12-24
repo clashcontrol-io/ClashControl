@@ -1,5 +1,5 @@
 'use strict';
-// Penetration depth (_estimatePenetrationDepthM) now caches each mesh's
+// The hull part of the penetration depth (_ccSatDepthM) caches each mesh's
 // projection extents on the box axes and on its own face axes
 // (_ccOwnExtents), and _ccFaceAxes groups normals by a packed numeric key
 // instead of an 'x,y,z' string. Both are pure speed changes: this suite runs
@@ -21,7 +21,7 @@ const depthStart = src.indexOf('  function _ccProjExtent(');
 const depthEnd = src.indexOf('  // Decide one candidate pair from the kernel answers');
 assert.ok(depthStart !== -1 && depthEnd > depthStart, 'depth markers are stale');
 const cur = new Function('_getWorldTris', src.slice(start, end) + src.slice(depthStart, depthEnd) +
-  '; return { _ccMeshTopo, _ccFaceAxes, _estimatePenetrationDepthM };')((el) => el.tris);
+  '; return { _ccMeshTopo, _ccFaceAxes, _ccSatDepthM };')((el) => el.tris);
 
 // ── previous implementations (reference) ──
 function refFaceAxes(topo) {
@@ -43,7 +43,7 @@ function refFaceAxes(topo) {
   }
   const list = Array.from(acc.values());
   list.sort((p, q) => q[3] - p[3]);
-  return list.slice(0, 32);
+  return list.slice(0, 128);
 }
 function refDepth(tA, tB) {
   if (!tA.nv || !tB.nv) return null;
@@ -97,7 +97,7 @@ test('cached-extent depth and numeric-key face axes equal the previous implement
   let pairs = 0;
   for (let rep = 0; rep < 2; rep++) for (let a = 0; a < els.length; a++) for (let b = 0; b < els.length; b++) {
     if (a === b || (a + b + rep) % 3) continue;
-    const got = cur._estimatePenetrationDepthM(els[a], els[b]);
+    const got = cur._ccSatDepthM(els[a], els[b]);
     const want = refDepth(cur._ccMeshTopo(els[a]), cur._ccMeshTopo(els[b]));
     assert.ok(Object.is(got, want), `pair ${a}/${b} rep ${rep}: ${got} vs ${want}`);
     pairs++;

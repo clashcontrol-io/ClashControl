@@ -368,7 +368,28 @@
     if (f.dateLocale != null && !(typeof f.dateLocale === 'string' && /^[a-zA-Z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(f.dateLocale))) errs.push('format.dateLocale must be a BCP-47 tag');
   }
 
-  var SECTION_VALIDATORS = { geo: validateGeo, engines: validateEngines, dataQuality: validateDataQuality, naming: validateNaming, format: validateFormat };
+  // Ready-made rule sets, class tables and takeoffs for the Model check panel
+  // (addons/checks.js reads them; `problem()` there judges a single rule).
+  /** @param {any} t @param {string[]} errs */
+  function validateTemplates(t, errs) {
+    if (!isObj(t)) { errs.push('templates must be an object'); return; }
+    var LIST = { sets: 'rules', classes: 'rows', takeoffs: 'cols' };
+    Object.keys(t).forEach(function(k) {
+      var inner = /** @type {any} */ (LIST)[k], ids = /** @type {any} */ ({});
+      if (!inner) { errs.push('templates.' + k + ' is not a known key'); return; }
+      if (!Array.isArray(t[k]) || t[k].length > 20) { errs.push('templates.' + k + ' must be an array (max 20)'); return; }
+      t[k].forEach(function(/** @type {any} */ x, /** @type {number} */ i) {
+        var w = 'templates.' + k + '[' + i + ']';
+        if (!isObj(x) || !/^[a-z0-9-]{1,40}$/.test(x.id || '') || ids[x.id]) { errs.push(w + '.id must be a unique short id'); return; }
+        ids[x.id] = 1;
+        ['name', 'source'].forEach(function(f) { if (typeof x[f] !== 'string' || !x[f].trim() || x[f].length > 600) errs.push(w + '.' + f + ' is required'); });
+        if (!Array.isArray(x[inner]) || !x[inner].length || x[inner].length > 200 || !x[inner].every(isObj)) errs.push(w + '.' + inner + ' must be a list of objects (max 200)');
+        else if (k === 'sets') x.rules.forEach(function(/** @type {any} */ r, /** @type {number} */ j) { if (typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.kind !== 'string') errs.push(w + '.rules[' + j + '] needs id, name and kind'); });
+      });
+    });
+  }
+
+  var SECTION_VALIDATORS = { templates: validateTemplates, geo: validateGeo, engines: validateEngines, dataQuality: validateDataQuality, naming: validateNaming, format: validateFormat };
   var SECTION_KEYS = Object.keys(SECTION_VALIDATORS);
   // Structural checks of the optional country sections (top-level keys and
   // classification tables are validated by scripts/validate-regulation.js).
@@ -384,7 +405,7 @@
   function packHasContent(pack) {
     if (!isObj(pack)) return false;
     var e = pack.engines;
-    return !!((isObj(e) && Object.keys(e).length) || pack.dataQuality || pack.geo || pack.naming);
+    return !!((isObj(e) && Object.keys(e).length) || pack.dataQuality || pack.geo || pack.naming || pack.templates);
   }
 
   // ── Country resolution ─────────────────────────────────────────────────

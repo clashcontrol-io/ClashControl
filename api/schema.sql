@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS shared_changes (
   user_id     TEXT NOT NULL,                -- author's random per-browser id
   user_name   TEXT,                         -- author's display name at write time
   ts          BIGINT NOT NULL,              -- author's clock (display only — never decides anything)
-  target_kind TEXT NOT NULL,                -- clash | issue | note | viewpoint
+  target_kind TEXT NOT NULL,                -- clash | issue | note | viewpoint | check
   target_key  TEXT NOT NULL,                -- clash identity / issue / note / viewpoint id
   field       TEXT NOT NULL,                -- status, assignee, created, deleted, comment:<id>, ...
   value       JSONB,

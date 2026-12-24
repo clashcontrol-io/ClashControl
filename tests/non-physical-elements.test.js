@@ -126,9 +126,9 @@ test('geo caches written before stubs on both paths (np !== 1) re-parse once whe
   const fn = new Function(extractFn('_ccGeoCacheLacksSpaces') + '\n' + extractFn('_ccIfcHasBytes') + '\nreturn _ccGeoCacheLacksSpaces;')();
   const buf = { buffer: new ArrayBuffer(4) };
   assert.equal(fn({ sp: 2, sem: 1, xp: 1 }, buf), true);
-  assert.equal(fn({ sp: 2, sem: 1, xp: 1, np: 1, st: 1 }, buf), false);
+  assert.equal(fn({ sp: 2, sem: 1, xp: 1, np: 1, st: 1, cl: 2 }, buf), false);
   assert.equal(fn({ sp: 2, sem: 1, xp: 1 }, {}), false, 'no source bytes: keep the old cache');
-  assert.match(html, /sp:2, sem:1, xp:1, np:1, st:1, hasPsets:hasPsets/);
+  assert.match(html, /sp:2, sem:1, xp:1, np:1, st:1, cl:2, hasPsets:hasPsets/);
   // a stub's empty box (+/-Infinity) survives the v8 restore validation
   const match = new Function(extractFn('_ccRestoredGeoMatchesCache') + '\nreturn _ccRestoredGeoMatchesCache;')();
   const empty = { min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } };
@@ -169,10 +169,7 @@ test('WASM broad phase input: non-physical elements are never handed to the swee
   assert.equal(seen, 3);
 });
 
-test('the local-engine payload and the snapshot context skip them too; spaces keep their own switch', () => {
-  const le = fs.readFileSync(path.join(__dirname, '..', 'addons', 'local-engine.js'), 'utf8');
-  assert.match(le, /var _NON_PHYSICAL = \{ IfcVirtualElement: 1, IfcAnnotation: 1, IfcGrid: 1 \};/);
-  assert.match(le, /if \(el\.props && _NON_PHYSICAL\[el\.props\.ifcType\]\) return;/);
+test('the snapshot context skips them too; spaces keep their own switch', () => {
   assert.match(html, /t === 'IfcOpeningStandardCase' \|\| _ccIsNonPhysicalEl\(el\)\) return;/);
   const isNp = new Function(np + '\nreturn _ccIsNonPhysicalEl;')();
   assert.equal(isNp({ props: { ifcType: 'IfcSpace' } }), false);
