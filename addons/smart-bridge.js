@@ -1293,7 +1293,7 @@
     _dispatch({ t: 'CLASH_SORT_BY', v: v }); return 'Sorted by ' + v + '.';
   };
   handlers.group_clashes = function(p) { _dispatch({ t: 'CLASH_GROUP_BY', v: p.groupBy === 'none' ? [] : [p.groupBy] }); return 'Grouped by ' + p.groupBy + '.'; };
-  handlers.export_bcf = function(p) { var s = _getState(); var items = s.issues && s.issues.length ? s.issues : (s.clashes || []); if (!items.length) return 'Nothing to export.'; if (window._ccExportBCF) { window._ccExportBCF(items, p.version || '2.1'); return 'Exported ' + items.length + ' items as BCF.'; } return 'BCF export not available.'; };
+  handlers.export_bcf = function(p) { var s = _getState(); var items = s.issues && s.issues.length ? s.issues : (s.clashes || []); if (!items.length) return 'Nothing to export.'; if (window._ccExportBCF) { return Promise.resolve(window._ccExportBCF(items, p.version || '2.1')).then(function() { return 'Exported ' + items.length + ' items as BCF.'; }); } return 'BCF export not available.'; };
   handlers.import_bcf = function(p) {
     if (!window._ccImportBCF) return 'BCF import not available.';
     // Two modes: an agent with the file passes base64 BCF content (parsed

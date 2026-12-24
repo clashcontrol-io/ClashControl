@@ -133,7 +133,9 @@ try {
   await run('delete_model', { name: 'mep' }, { confirmed_by_user: true });
   check((await run('get_status')).modelCount === 1, 'and works after the user agreed');
 
-  const exp = await run('export_bcf', {});
+  // leaving walk mode left hundreds of frames to draw, and an export waited for each of them
+  const t0 = Date.now(), exp = await run('export_bcf', {}), took = Date.now() - t0;
+  check(took < 4000, 'the export is ready when the command answers (' + took + ' ms)');
   let files = [];
   for (let i = 0; i < 60 && !files.some((f) => /\.bcf$/.test(f)); i++) { await sleep(300); files = await readdir(out); }
   check(files.some((f) => /\.bcf(zip)?$/.test(f)), 'the export lands in the folder', [exp, files, await run('get_status')]);

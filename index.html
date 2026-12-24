@@ -15913,7 +15913,7 @@ function startApp() {
     return true;
   };
   window._ccExportBCF = function(items, version, viewpoints, state) {
-    exportBCF(items || [], version || '2.1', viewpoints, state || window._ccLatestState);
+    return exportBCF(items || [], version || '2.1', viewpoints, state || window._ccLatestState);
   };
 
   // ── Training Data (loaded from addons/training-data.js) ──────
@@ -16520,12 +16520,12 @@ function startApp() {
       } catch(e){ console.warn('[BCF] Failed to attach measurements.json:', e); }
     }
 
-    zip.generateAsync({type:'blob'}).then(function(blob) {
+    return zip.generateAsync({type:'blob'}).then(function(blob) {
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'clashcontrol-'+versionId+'-'+new Date().toISOString().slice(0,10)+'.bcf';
       a.click();
-      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 10000);
+      URL.revokeObjectURL(a.href);
     });
   }
 
@@ -16780,6 +16780,7 @@ function startApp() {
   function _walkExit(S) {
     if (!_walkActive) return;
     _walkActive = false;
+    _needsRender = Math.min(_needsRender, 2); // what is left of the frames asked for on entry
     _walkEnteringAnim = false;
     _walkPointerLocked = false;
     _walkMovingFrame = false;
