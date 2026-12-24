@@ -391,6 +391,7 @@ test('escape: chosen exits, narrow doors, openings and open edges, nothing to go
   // no door but an opening, 15 numbers: centre, three axes, half sizes
   h = house(); h.all = h.all.filter((e) => e !== h.inner);
   assert.equal(walk(await escape(h), 'Room').c, 'noexit');
+  h.walls[2]._t = new Float32Array([[0, 0, 4, 4.5, 2.6, 4.1], [5.5, 0, 4, 9, 2.6, 4.1], [4.5, 2.1, 4, 5.5, 2.6, 4.1]].flatMap((b) => Array.from(boxTris(b))));
   h.walls[2].props.openings = [5, 1.05, 4.05, 1, 0, 0, 0, 1, 0, 0, 0, 1, .5, 1.05, .1];
   assert.ok(Math.abs(walk(await escape(h), 'Room').val - (Math.hypot(5, 3.95) + Math.hypot(5, 2.05))) < .6);
   // two rooms side by side without a wall
@@ -431,7 +432,7 @@ test('escape never goes through a wall, glass, a railing or the air', async () =
   for (const deg of [0, 30]) {
     const u = [[0, 0, 0, 40, 2.6, 4.95], [0, 0, 5.05, 40, 2.6, 10], [38, 0, 4.95, 40, 2.6, 5.05]], t = u.flatMap((b) => Array.from(boxTris(b, deg)));
     const room = shaped('IfcSpace', t); room.props.longName = 'U';
-    walkIs(await escape([room, el('IfcDoor', [-.1, 0, 7, 0, 2.1, 8], {}, deg)]), 'U', 80, 1.5, 'turned ' + deg);
+    walkIs(await escape([room, el('IfcDoor', [-.1, 0, 7, 0, 2.1, 8], {}, deg)]), 'U', 76.6, .3, 'turned ' + deg);
   }
   // an atrium: along the gallery, not over the void
   const at = [R('Atrium', [0, 0, 0, 30, 5.6, 10]), R('East', [30.1, 3, 0, 34, 5.6, 10]), parts('IfcStair', ...Array.from({ length: 15 }, (_, i) => [1 + i * .3, i * .2, 0, 1.3 + i * .3, .2 + i * .2, 1])), front(), D([30, 3, 8.5, 30.1, 5.1, 9.5])];
@@ -480,4 +481,49 @@ test('rooms: a shallow cupboard and a thick wall have their door; a bare frame i
   assert.equal((await run(els, { kind: 'holds', on: type('IfcSpace'), to: type('IfcDoor'), min: 1 })).results.length, 0);
   const frame = parts('IfcDoor', [0, 0, 0, .05, 2.6, .12], [1.75, 0, 0, 1.8, 2.6, .12], [.05, 2.55, 0, 1.75, 2.6, .12]), c = C.context([model([frame])], env());
   assert.ok(Math.abs(C.value(c, c.items[0], '#width') - 1.8) < 1e-3);
+});
+
+test('escape: what stands behind a door or between two stairs counts too', async () => {
+  // stairs on both sides of a party wall; the second house has no door to outside
+  const flight = (z) => parts('IfcStair', ...Array.from({ length: 15 }, (_, i) => [2 + i * .3, i * .2, z, 2.3 + i * .3, .2 + i * .2, z + 1]));
+  let r = await escape([R('G1', [0, 0, 0, 10, 2.6, 4]), R('G2', [0, 0, 4.1, 10, 2.6, 8]), W([0, 0, 4, 10, 5.6, 4.1]), flight(3), flight(4.1), front()]);
+  assert.equal(walk(r, 'G1').c, 'toofar'); assert.equal(walk(r, 'G2').c, 'noexit');
+  // a door to a cupboard nobody modelled, with a room behind its back wall
+  r = await escape([R('A', [0, 0, 0, 5, 2.6, 4]), R('B', [5.6, 0, 0, 10, 2.6, 4]), front(), D([5, 0, 1, 5.1, 2.1, 1.9]), W([5, 0, 0, 5.1, 2.6, 1]), W([5, 0, 1.9, 5.1, 2.6, 4]), W([5.5, 0, 0, 5.6, 2.6, 4])]);
+  assert.equal(walk(r, 'B').c, 'noexit');
+  // an opening in a wall, open and filled with glass; the same opening in a slab is no passage
+  const op = (type) => { const w = parts(type, [5, 0, 0, 5.1, 2.6, 1], [5, 0, 3, 5.1, 2.6, 4]); w.props.openings = [5.05, 1.2, 2, 1, 0, 0, 0, 1, 0, 0, 0, 1, .05, 1.2, 1]; return w; };
+  const ab = [R('A', [0, 0, 0, 5, 2.6, 4]), R('B', [5.1, 0, 0, 10, 2.6, 4]), front()];
+  walkIs(await escape(ab.concat(op('IfcWall'))), 'B', 10.4, .3);
+  assert.equal(walk(await escape(ab.concat(op('IfcWall'), el('IfcPlate', [5.04, 0, 1, 5.06, 2.4, 3]))), 'B').c, 'noexit');
+  assert.equal(walk(await escape(ab.concat(op('IfcSlab'))), 'B').c, 'noexit');
+  // rooms drawn to the middle of a wall 0.7 m thick
+  assert.equal(walk(await escape([R('A', [0, 0, 0, 5, 2.6, 4]), R('B', [5, 0, 0, 10, 2.6, 4]), front(), W([4.65, 0, 0, 5.35, 2.6, 4])]), 'B').c, 'noexit');
+});
+
+test('escape: rooms drawn in odd ways are judged right, or it says they are not', async () => {
+  const room = (...b) => { const s = parts('IfcSpace', ...b); s.props.longName = 'S'; return s; }, far = async (s, want, tol = .2) => walkIs(await escape([s, front()]), 'S', want, tol);
+  await far(room([0, 0, 0, 10, 2.6, 4], [6, 0, 4, 10, 2.6, 12]), Math.hypot(6, 3) + Math.hypot(4, 8), .4); // L of two blocks
+  await far(room([0, 0, 0, 5, 2.6, 4], [0, 0, 0, 5, 2.6, 4]), Math.hypot(5, 3), .1); // the same block twice
+  const turned = room([0, 0, 0, 5, 2.6, 4]); for (let i = 0; i < turned._t.length; i += 9) for (let k = 0; k < 3; k++) { const v = turned._t[i + 3 + k]; turned._t[i + 3 + k] = turned._t[i + 6 + k]; turned._t[i + 6 + k] = v; }
+  await far(turned, Math.hypot(5, 3), .1); // inside out
+  await far(room([0, 0, 0, 10, 2.6, 4], [10, 1.3, 0, 40, 3.9, 4]), Math.hypot(40, 3), .3); // most of the floor 1.3 m higher
+  await far(room([0, 0, 0, 20, 2.6, 4], [16, -1.3, 1, 18, 0, 3]), Math.hypot(20, 3), .3); // a lift pit
+  // a mesh with a hole in it is not judged, and that is said
+  const gap = room([0, 0, 0, 5, 2.6, 4]); gap._t = gap._t.slice(0, 9 * 10);
+  let r = await escape([gap, R('T', [0, 0, 4.1, 5, 2.6, 8]), front(), D([-.1, 0, 5, 0, 2.1, 6])]);
+  assert.equal(r.rules.r.skipped, 1); assert.equal(walk(r, 'S'), undefined);
+  // two toilets inside the volume of a hall, and the same rooms again in a second file
+  const wc = (z) => [R('WC' + z, [20, 0, z, 22, 2.6, z + 2]), D([19.9, 0, z + .5, 20, 2.1, z + 1.4]), W([19.9, 0, z, 20, 2.6, z + .5]), W([19.9, 0, z + 1.4, 20, 2.6, z + 2])];
+  r = await escape([R('Hall', [0, 0, 0, 30, 2.6, 20]), front(), ...wc(2), ...wc(10)]);
+  walkIs(r, 'Hall', Math.hypot(30, 19), .3); assert.ok(walk(r, 'WC2').val < 24);
+  const h = house(), again = [R('Hall', [.05, 0, .05, 9.95, 2.6, 3.95]), R('Room', [.05, 0, 4.15, 9.95, 2.6, 7.95])];
+  r = await escape(h.all.concat(again)); assert.equal(r.results.filter((x) => x.c === 'noexit').length, 0); walkIs(r, 'Room', 20.1, .2);
+});
+
+test('escape: a cellar and levels from sea level: the street door, and a remark to look at it', async () => {
+  const h = house(), cellar = R('Cellar', [0, -3, 0, 10, -.4, 4], { storey: 'Cellar' });
+  const r = await run(h.all.concat(cellar), { kind: 'escape', max: .01 }, env({ storeys: () => [{ name: 'Cellar', y: 4.4 }, { name: 'Ground', y: 7.4 }, { name: 'First', y: 10.4 }] }));
+  assert.equal(r.rules.r.other, 1); assert.equal(r.rules.r.unsure, true); walkIs(r, 'Upstairs', 14.1, .2);
+  assert.equal(walk(r, 'Cellar').c, 'noexit');
 });

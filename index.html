@@ -35766,6 +35766,8 @@ function startApp() {
     return rec.problem ? _ccCkProblem(rec.problem) : !rec.checked ? _cc_t('check.noneToCheck','Nothing to check in these models')
       : rec.other === 0 && rule && rule.kind === 'escape' ? _cc_t('check.noExit','No exit found, so nothing was checked. Choose the exits in the rule.')
       : rec.other === 0 ? _cc_t('check.noOther','None of the other elements are in these models')
+      : rec.unsure ? _cc_t('check.exitsUnsure','Look at the exits: which level is the ground is not certain')
+      : rec.skipped && rule && rule.kind === 'escape' ? _cc_t('check.partly','{n} of {m} rooms could not be checked, or only partly (shape, low ceiling, other floor level)',{n:rec.skipped, m:rec.checked})
       : rec.skipped ? _cc_t('check.noShape','{n} of {m} could not be checked: no usable shape',{n:rec.skipped, m:rec.checked}) : '';
   }
   function _ccCkKind(k) {
@@ -35935,7 +35937,7 @@ function startApp() {
       ${k === 'inside' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.minShare','At least (% of the volume)')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.maxShare','At most (% of the volume)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
       ${k === 'holds' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.atLeast','At least')} value=${r.min} onChange=${function(v) { set({min:v}); }} /><${CkNum} label=${_cc_t('check.atMost','At most')} value=${r.max} onChange=${function(v) { set({max:v}); }} /></div>`}
       ${k === 'escape' && html`<div style=${ROW}><${CkNum} label=${_cc_t('check.maxWalk','Longest walk (m)')} value=${r.max} onChange=${function(v) { set({max:v}); }} /><${CkMm} label=${_cc_t('check.minDoor','Narrowest door (mm)')} value=${r.width} onChange=${function(v) { set({width:v}); }} /></div>
-        <div style=${S_CK_HINT}>${_cc_t('check.escapeHint','Leave the exits empty for the doors to outside on ground level; after the check, look at them with the Exits button. The walk goes through the rooms, doors, openings and stairs in the model; furniture does not count.')}</div>`}
+        <div style=${S_CK_HINT}>${_cc_t('check.escapeHint','Leave the exits empty for the doors to outside on ground level; after the check, look at them with the Exits button. The walk goes through the rooms, doors, openings and stairs in the model; furniture and the width of passages inside a room do not count.')}</div>`}
       ${k === 'storey' && html`<div style=${ROW}><${CkMm} label=${_cc_t('check.storeyTol','Allowed below its storey (mm)')} value=${r.tol == null ? .5 : r.tol} onChange=${function(v) { set({tol:v}); }} /></div>`}
       ${k === 'program' && html`<label style=${S_CK_LABEL}><span>${_cc_t('check.program','Room list: copy three columns from Excel (room, number, area in m²)')}</span>
           <textarea data-cc-ck-program="1" rows="6" defaultValue=${(r.rows || []).map(function(x) { return [x.name, x.n, x.area].map(function(v) { return v == null ? '' : v; }).join('\t'); }).join('\n')} style=${Object.assign({}, S_CK_IN, {fontFamily:'var(--font-mono)',resize:'vertical'})}
@@ -36133,7 +36135,7 @@ function startApp() {
               ${!editSet && rule.kind === 'escape' && rec && !rec.error && rec.other > 0 && html`<button type="button" data-cc-ck-exits=${rec.other} title=${_cc_t('check.exitsHint','Show the exits that were used')} style=${S_BTN_GHOST_SM} onClick=${function() { _ccCkShow(s, rec.exits, {pt:true}); }}>${_cc_t('check.exits','Exits: {n}',{n:rec.other})}</button>`}
               ${editSet ? html`<button type="button" style=${S_BTN_GHOST_SM} onClick=${function() { setEditing(rule); }}>${_cc_t('common.edit','Edit')}</button>`
                 : rule.off ? html`<span style=${S_CK_HINT}>${_cc_t('check.off','Off')}</span>`
-                : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || (rec.error || rec.skipped || rec.other === 0 ? '–' : '✓')}</span>`}
+                : t && rec && rec.checked > 0 && html`<span data-cc-ck-n=${t.hits.length} title=${_cc_t('check.ofChecked','{n} of {m} checked elements',{n:t.hits.length, m:rec.checked})} style=${{fontFamily:'var(--font-mono)',fontSize:'var(--text-xs)',color:t.hits.length ? 'var(--text-primary)' : 'var(--text-faint)'}}>${t.hits.length || (rec.error || rec.skipped || rec.unsure || rec.other === 0 ? '–' : '✓')}</span>`}
               ${!editSet && t && t.hits.length > 0 && html`<span aria-hidden="true" style=${{fontSize:'var(--text-2xs)',color:'var(--text-faint)'}}>${open[rule.id] ? '▲' : '▼'}</span>`}
             </div>
             ${!editSet && t && open[rule.id] && html`<div>${t.groups.map(function(g) {
